@@ -62,7 +62,19 @@ sed -e 's/\${BLAH2_V:-\([^}]*\)}/\1/g' \
     -e 's/\${SPECTRUM_V:-\([^}]*\)}/\1/g' \
     -e 's/\${RETINA_TRACKER_V:-\([^}]*\)}/\1/g' \
     -e 's/\${TELEMETRY_V:-\([^}]*\)}/\1/g' \
+    -e "s/\\\${RETINA_NODE_V:-}/${ARTIFACT_NAME}-${VERSION}/g" \
     "${COMPOSE_FILE}" > "${MANIFEST_DIR}/docker-compose.yaml"
+
+# The stack's own release, for the heartbeat's `versions.retina_node`: the one
+# clause above that is not an image tag. It writes this artifact's name where
+# docker-compose.yml leaves RETINA_NODE_V empty, so the manifest a node runs
+# says which release it is. Fail if the line is not there to stamp: a manifest
+# without it would report no release and nothing else would notice.
+if ! grep -qF -- "- RETINA_NODE_V=${ARTIFACT_NAME}-${VERSION}" "${MANIFEST_DIR}/docker-compose.yaml"; then
+    echo "Error: RETINA_NODE_V was not stamped into the generated manifest." >&2
+    echo "docker-compose.yml must pass it to retina-telemetry as RETINA_NODE_V=\${RETINA_NODE_V:-}" >&2
+    exit 1
+fi
 
 # Every image tag must be a literal by this point. The list above is by hand,
 # so adding a service to docker-compose.yml without adding its clause here
