@@ -135,12 +135,12 @@ services:
     ports: !override
       - "127.0.0.1:${BLAH2_WEB_PORT:?load desktop.env into the environment}:80"
 
-  # 172.17.0.1 is the docker0 gateway, where blah2_host's nginx proxies /api.
-  # It is not forwarded to the host, so only containers reach it. An address
-  # that does not exist is skipped.
+  # Not 172.17.0.1, the docker0 gateway blah2_host's nginx proxies /api to: on
+  # native Linux it is an address of the host, so the LAN can route to it.
+  # Nothing on a desktop uses that proxy.
   blah2_api:
     environment:
-      - BLAH2_API_HOST=127.0.0.1,172.17.0.1
+      - BLAH2_API_HOST=127.0.0.1
       - BLAH2_INGEST_HOST=127.0.0.1
 
   blah2_host:
@@ -154,6 +154,8 @@ services:
   adsb2dd:
     environment:
       - HOST=127.0.0.1
+      # Node 18 fetch tries ::1 first for localhost, which tar1090 does not listen on.
+      - NODE_OPTIONS=--dns-result-order=ipv4first
 
   retina-spectrum:
     depends_on:

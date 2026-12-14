@@ -72,7 +72,8 @@ class TestDesktopCompose(unittest.TestCase):
             for port in service.get('ports', []):
                 self.assertEqual(port.get('host_ip'), '127.0.0.1', name)
         self.assertEqual(services['adsb2dd']['environment']['HOST'], '127.0.0.1')
-        self.assertEqual(services['blah2_api']['environment']['BLAH2_API_HOST'], '127.0.0.1,172.17.0.1')
+        self.assertEqual(services['adsb2dd']['environment']['NODE_OPTIONS'], '--dns-result-order=ipv4first')
+        self.assertEqual(services['blah2_api']['environment']['BLAH2_API_HOST'], '127.0.0.1')
         self.assertEqual(services['blah2_api']['environment']['BLAH2_INGEST_HOST'], '127.0.0.1')
         self.assertEqual(services['retina-spectrum']['environment']['RETINA_SPECTRUM_HOST'], '127.0.0.1')
         self.assertNotIn('network_mode', services['mender-auth'])

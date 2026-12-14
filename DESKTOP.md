@@ -109,12 +109,13 @@ Every port listens on 127.0.0.1 only, so only this computer can open them. Other
 | Setting | Value |
 |---------|-------|
 | published ports (blah2 web, blah2 host, tar1090) | bound to `127.0.0.1` |
-| blah2-api `BLAH2_API_HOST` | `127.0.0.1,172.17.0.1` |
+| blah2-api `BLAH2_API_HOST` | `127.0.0.1` |
 | blah2-api `BLAH2_INGEST_HOST` | `127.0.0.1` |
 | adsb2dd `HOST` | `127.0.0.1` |
+| adsb2dd `NODE_OPTIONS` | `--dns-result-order=ipv4first` |
 | retina-spectrum `RETINA_SPECTRUM_HOST` | `127.0.0.1` |
 
-`172.17.0.1` is the docker0 gateway, where blah2 host's nginx proxies `/api`. Only containers reach it, and an address that does not exist is skipped. mender-auth does not use host networking.
+The blah2-api listens on loopback only, not on `172.17.0.1`: on native Linux that docker0 gateway is an address of the host that the network can route to. So blah2 host's `/api` proxy is not served on desktop; use port 3000 instead. adsb2dd gets `--dns-result-order=ipv4first` because Node 18 resolves `localhost` to `::1` first, which tar1090 does not listen on. mender-auth does not use host networking.
 
 ## Docker Desktop
 
