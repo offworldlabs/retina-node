@@ -2,6 +2,8 @@
 
 Run the retina passive radar stack without Mender infrastructure (for advanced users and devs).
 
+For a desktop computer (macOS, Windows, Linux desktop), see [DESKTOP.md](DESKTOP.md). It runs the SDRplay API in containers, so no host library is needed.
+
 This is useful for a fast dev/testing loop without using Mender deployment infrastructure to test changes to services running on the node. Or if you plan on running the retina-stack on your own hardware and don't want to opt in to Mender.
 
 [Owl-os](https://github.com/offworldlabs/owl-os) can be used as a base OS image (recommended - saves installing system requirements) or any Linux system (not all tested but should work in theory).

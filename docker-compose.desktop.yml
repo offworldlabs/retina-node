@@ -1,0 +1,148 @@
+# Retina Node - desktop override
+#
+# Runs the stack from docker-compose.yml, with the same images, on a desktop
+# computer instead of a Pi. Installed as docker-compose.override.yaml next to
+# the release docker-compose.yaml, in <root>/mender-docker-compose/current/manifests,
+# where <root> is RETINA_DATA_ROOT. Compose runs there as
+# `docker compose -p retina-node` with no -f and reads this file as the default
+# override.
+#
+# Every desktop variable comes from <root>/desktop.env (see desktop.env.example),
+# loaded as process environment for every compose call:
+#   set -a; . <root>/desktop.env; set +a
+# Not through manifests/.env: config-merger rewrites that file wholesale on
+# every run. The paths and identity below are required, so a call without
+# desktop.env loaded fails before it touches anything.
+#
+# Releases: the image tags here follow the rules in docker-compose.yml.
+# - RETINA_GUI_V is the retina-gui release this node ships with. Bump it with
+#   the seven in docker-compose.yml.
+# - MENDER_AUTH_V follows CONFIG_MERGER_V's rule: mender-auth is built from this
+#   repo too, so it is always the retina-node version being tagged and always
+#   equal to CONFIG_MERGER_V.
+# - BLAH2_V keeps the same default as in docker-compose.yml, because
+#   sdrplay-api runs the blah2 image.
+#
+# This file is never part of the Mender artifact: build_mender_artifact.sh reads
+# docker-compose.yml only. The release publishes it as its own asset.
+#
+# Needs Docker Compose 2.24.4 or later for !override
+# (docs.docker.com/desktop/features/vmm/performance-checks/compose-startup).
+
+services:
+
+  # The SDRplay API service, which a Pi runs on the host. It gets the same
+  # /dev/shm, USB and host pid namespace as blah2 and retina-spectrum. Without
+  # an RSPduo on USB it logs and waits instead of crash-looping; exec keeps the
+  # service as the container's main process.
+  sdrplay-api:
+    restart: always
+    image: ghcr.io/offworldlabs/blah2:${BLAH2_V:-v0.9.0}
+    volumes:
+      - /dev/shm:/dev/shm:rw
+      - /dev/bus/usb:/dev/bus/usb:rw
+    network_mode: host
+    pid: "host"
+    privileged: true  # Required for USB SDR access
+    command: bash -c "/opt/blah2/wait-for-rspduo.sh && exec /usr/local/bin/sdrplay_apiService"
+    container_name: sdrplay-api
+
+  # Creates node_id and device_type under MENDER_DATA_DIR if they are missing,
+  # then exits. config-merger, retina-telemetry and mender-auth read them.
+  node-identity:
+    restart: "no"  # Run once and exit
+    image: ghcr.io/offworldlabs/retina-mender-auth:${MENDER_AUTH_V:-v0.4.9.0}
+    environment:
+      - DEVICE_TYPE=${DEVICE_TYPE:?load desktop.env into the environment}
+    volumes:
+      - ${MENDER_DATA_DIR:?load desktop.env into the environment}:/data/mender
+    command: retina-node-identity
+    container_name: node-identity
+
+  # Mender authentication only. Idles unless MENDER_SERVER_URL and
+  # MENDER_TENANT_TOKEN are both set.
+  mender-auth:
+    restart: always
+    image: ghcr.io/offworldlabs/retina-mender-auth:${MENDER_AUTH_V:-v0.4.9.0}
+    depends_on:
+      node-identity:
+        condition: service_completed_successfully
+    environment:
+      - DEVICE_TYPE=${DEVICE_TYPE:?load desktop.env into the environment}
+      - MENDER_SERVER_URL=${MENDER_SERVER_URL:-}
+      - MENDER_TENANT_TOKEN=${MENDER_TENANT_TOKEN:-}
+    volumes:
+      - ${MENDER_DATA_DIR:?load desktop.env into the environment}:/data/mender
+    network_mode: host
+    container_name: mender-auth
+
+  retina-gui:
+    restart: always
+    image: ghcr.io/offworldlabs/retina-gui:${RETINA_GUI_V:-v0.16.0}
+    network_mode: host
+    # No depends_on: the GUI has to stay up when the rest of the stack is broken.
+    #
+    # It drives the stack through the host's docker socket, running compose from
+    # RETINA_NODE_PATH. The daemon reads every bind source in those files as a
+    # host path, so the data root is mounted at its own host path and every
+    # path below is a host path.
+    volumes:
+      - ${RETINA_DATA_ROOT:?load desktop.env into the environment}:${RETINA_DATA_ROOT:?load desktop.env into the environment}
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - RETINA_PLATFORM=desktop
+      - PORT=${RETINA_GUI_PORT:?load desktop.env into the environment}
+      - DATA_DIR=${GUI_DATA_DIR:?load desktop.env into the environment}
+      - USER_CONFIG_PATH=${CONFIG_DIR:?load desktop.env into the environment}/user.yml
+      - MERGED_CONFIG_PATH=${CONFIG_DIR:?load desktop.env into the environment}/config.yml
+      - RETINA_NODE_PATH=${MENDER_COMPOSE_DIR:?load desktop.env into the environment}/current/manifests
+      - NODE_ID_FILE=${MENDER_DATA_DIR:?load desktop.env into the environment}/node_id
+      - RETINA_TRACKER_EVENTS_PATH=${DATA_DIR:?load desktop.env into the environment}/retina-tracker/output/events.jsonl
+      - TELEMETRY_STATUS_PATH=${TELEMETRY_DATA_DIR:?load desktop.env into the environment}/status.json
+      # The GUI overlays this file on its own environment for its compose
+      # calls, so they see the node's DATA_DIR and not the one above.
+      - RETINA_DESKTOP_ENV=${RETINA_DESKTOP_ENV:?load desktop.env into the environment}
+      - MENDER_DEVICE_TYPE=${DEVICE_TYPE:?load desktop.env into the environment}
+      - TOWER_FINDER_URL=${TOWER_FINDER_URL:-https://tower-finder.retina.fm}
+      # Empty turns Secure cookies off: the desktop GUI is plain http on this
+      # computer, with no remote pathway.
+      - SESSION_COOKIE_SECURE=
+    container_name: retina-gui
+
+  config-merger:
+    depends_on:
+      node-identity:
+        condition: service_completed_successfully
+
+  blah2:
+    depends_on:
+      sdrplay-api:
+        condition: service_started
+    # The Pi list without the host SDRplay lib: the image has its own, and a
+    # desktop has no host copy to mount.
+    volumes: !override
+      - ${CONFIG_DIR:-/data/retina-node/config}:/opt/blah2/config:ro
+      - ${DATA_DIR:-/data/retina-node}/blah2/save:/opt/blah2/save
+      - /dev/shm:/dev/shm:rw
+      - /dev/bus/usb:/dev/bus/usb:rw
+      - ${DATA_DIR:-/data/retina-node}/blah2/test:/opt/blah2/test
+    command: bash -c "/opt/blah2/wait-for-rspduo.sh && /opt/blah2/sdrplay-restart.sh && /opt/blah2/bin/blah2 -c /opt/blah2/config/config.yml"
+
+  retina-spectrum:
+    depends_on:
+      sdrplay-api:
+        condition: service_started
+    # Same as blah2: the SDRplay lib comes from the image.
+    volumes: !override
+      - /dev/shm:/dev/shm:rw
+      - /dev/bus/usb:/dev/bus/usb:rw
+
+  retina-telemetry:
+    # Only on node-identity: this service refuses to start without the node_id
+    # it writes. The reason for no other depends_on (see docker-compose.yml)
+    # still holds.
+    depends_on:
+      node-identity:
+        condition: service_completed_successfully
+    environment:
+      - RETINA_API_URL=${RETINA_API_URL:-https://api.retina.fm/v1}

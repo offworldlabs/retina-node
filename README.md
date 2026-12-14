@@ -12,13 +12,15 @@ Every node has a permanent address of its own, `ret<node_id>.local`, derived fro
 its Mender node_id and unchanged for the life of the board. The node's own page
 shows it, under **Configuration > This node**.
 
-| Service | Port | URL | Description |
-|---------|------|-----|-------------|
-| retina-gui | 80 | `http://ret<node_id>.local` | Node management, SSH keys, service links |
-| blah2 | 49152 | `http://ret<node_id>.local:49152` | Passive radar UI |
-| tar1090 | 8078 | `http://ret<node_id>.local:8078` | ADS-B aircraft map |
-| adsb2dd | 49155 | `http://ret<node_id>.local:49155` | Delay-Doppler truth overlay |
-| retina-spectrum | 3020 | `http://ret<node_id>.local:3020` | Spectrum analyzer |
+| Service | Port | URL | Desktop | Description |
+|---------|------|-----|---------|-------------|
+| retina-gui | 80 | `http://ret<node_id>.local` | `http://localhost:8079` | Node management, SSH keys, service links |
+| blah2 | 49152 | `http://ret<node_id>.local:49152` | `http://localhost:49152` | Passive radar UI |
+| tar1090 | 8078 | `http://ret<node_id>.local:8078` | `http://localhost:8078` | ADS-B aircraft map |
+| adsb2dd | 49155 | `http://ret<node_id>.local:49155` | `http://localhost:49155` | Delay-Doppler truth overlay |
+| retina-spectrum | 3020 | `http://ret<node_id>.local:3020` | `http://localhost:3020` | Spectrum analyzer |
+
+The Desktop column gives the address on a desktop install, described in [DESKTOP.md](DESKTOP.md).
 
 `http://owl.local` also reaches a node, but it is a shared name that *every*
 node on the network answers, so with more than one node it reaches whichever
