@@ -20,7 +20,7 @@ shows it, under **Configuration > This node**.
 | adsb2dd | 49155 | `http://ret<node_id>.local:49155` | `http://localhost:49155` | Delay-Doppler truth overlay |
 | retina-spectrum | 3020 | `http://ret<node_id>.local:3020` | `http://localhost:3020` | Spectrum analyzer |
 
-The Desktop column gives the address on a desktop install, described in [DESKTOP.md](DESKTOP.md).
+The Desktop column gives the address on a desktop install, described in [DESKTOP.md](DESKTOP.md). On a desktop node these ports listen on 127.0.0.1 only.
 
 `http://owl.local` also reaches a node, but it is a shared name that *every*
 node on the network answers, so with more than one node it reaches whichever

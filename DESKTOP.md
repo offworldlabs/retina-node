@@ -31,7 +31,7 @@ Everything lives under one directory, `<root>`. The default is `~/.retina-node`.
 
 ## desktop.env
 
-`desktop.env.example` lists every setting with a reason for each. The paths above, the device type and the published ports come from this file. It is plain `KEY=VALUE` lines with absolute paths, no quotes and no variables.
+`desktop.env.example` lists every setting with a reason for each. The paths above, the device type and the published ports come from this file. It is plain `KEY=VALUE` lines with absolute paths: no `export`, no quotes and no `$`.
 
 Every compose call for the node loads it as process environment:
 
@@ -49,7 +49,7 @@ It is not copied into `manifests/.env`. config-merger rewrites that file on ever
 
 Needs Docker Engine with Docker Compose 2.24.4 or later (`docker compose version`). The override uses `!override`, which that version introduced: [Compose startup](https://docs.docker.com/desktop/features/vmm/performance-checks/compose-startup/) says "The !override marker needs Compose 2.24.4 or later". Older versions accept the file but ignore `!override`, so blah2 keeps the host library mount; check `docker compose version` first.
 
-Each release publishes three assets on its GitHub release: `retina-node-<version>-docker-compose.yaml`, `retina-node-<version>-docker-compose.desktop.yaml` and `retina-node-<version>-desktop.env.example`. Use the same version for all three.
+Each release publishes three assets on its GitHub release: `retina-node-<version>-docker-compose.yaml`, `retina-node-<version>-docker-compose.desktop.yaml` and `retina-node-<version>-desktop.env.example`. Use the same version for all three. A release carries the desktop assets only when every image in the stack is multi-arch (amd64 and arm64) and public; the app skips a release without them.
 
 ```bash
 VERSION=vX.Y.Z.W   # a retina-node release that publishes the desktop assets
@@ -65,6 +65,7 @@ curl -fL -o "$ROOT/desktop.env" "$BASE/retina-node-$VERSION-desktop.env.example"
 # Put the real root in the paths and set the device type (desktop-linux-amd64 or desktop-linux-arm64).
 sed -i.bak -e "s|/Users/you/.retina-node|$ROOT|g" -e "s|^DEVICE_TYPE=.*|DEVICE_TYPE=desktop-linux-amd64|" "$ROOT/desktop.env"
 rm "$ROOT/desktop.env.bak"
+chmod 600 "$ROOT/desktop.env"
 
 set -a; . "$ROOT/desktop.env"; set +a
 cd "$MENDER_COMPOSE_DIR/current/manifests"
@@ -103,6 +104,18 @@ Port 49152 stays because the radar controller card in retina-gui links to it. Po
 
 On desktop, every URL is `http://localhost:<port>`.
 
+Every port listens on 127.0.0.1 only, so only this computer can open them. Other devices on the network cannot. The override sets:
+
+| Setting | Value |
+|---------|-------|
+| published ports (blah2 web, blah2 host, tar1090) | bound to `127.0.0.1` |
+| blah2-api `BLAH2_API_HOST` | `127.0.0.1,172.17.0.1` |
+| blah2-api `BLAH2_INGEST_HOST` | `127.0.0.1` |
+| adsb2dd `HOST` | `127.0.0.1` |
+| retina-spectrum `RETINA_SPECTRUM_HOST` | `127.0.0.1` |
+
+`172.17.0.1` is the docker0 gateway, where blah2 host's nginx proxies `/api`. Only containers reach it, and an address that does not exist is skipped. mender-auth does not use host networking.
+
 ## Docker Desktop
 
 macOS and Windows run Docker inside Docker Desktop's VM. What the stack needs from it:
@@ -127,3 +140,16 @@ On Linux with Docker Engine, `sdrplay-api` and blah2 get the same USB, `/dev/shm
 ## Updates
 
 A node updates to a newer release with the same three assets from that release tag. The app fetches them and applies them. By hand, download the two compose files again into the manifests directory, compare the new `desktop.env.example` with your `desktop.env` for added keys, then run `pull` and `up -d` as above.
+
+## Release checklist
+
+Before tagging a retina-node release that carries the desktop assets:
+
+- Make the GHCR packages `retina-gui` and `retina-mender-auth` public after their first push. The gate reads images anonymously, so a private package fails it.
+- Run the retina-gui image build (workflow dispatch) before the first retina-node tag that carries desktop assets, so the `RETINA_GUI_V` image exists.
+- Point `BLAH2_V` and `SPECTRUM_V` at the first tags that carry the SDRplay files in blah2 and the listen-address settings (`BLAH2_API_HOST`, `RETINA_SPECTRUM_HOST`). Older tags ignore those settings and listen on every interface.
+- The desktop assets appear only once every image lists linux/amd64 and linux/arm64. `scripts/check_desktop_images.sh` checks this. To run it before tagging:
+
+```bash
+scripts/check_desktop_images.sh docker-compose.yml docker-compose.desktop.yml desktop.env.example
+```

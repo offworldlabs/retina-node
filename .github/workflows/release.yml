@@ -27,7 +27,7 @@ jobs:
 
   build-artifact:
     name: Build Mender artifact
-    needs: [build-config-merger, build-mender-auth]
+    needs: build-config-merger
     runs-on: ubuntu-latest
 
     steps:
@@ -67,8 +67,70 @@ jobs:
           VERSION="${{ steps.version.outputs.version }}"
           cp "manifests/${VERSION}/docker-compose.yaml" "artifacts/retina-node-${VERSION}-docker-compose.yaml"
 
-      # Written to artifacts/ only: manifests/${VERSION}/ goes into the Mender
-      # artifact, and the desktop override is not part of it.
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mender-release-${{ steps.version.outputs.version }}
+          path: |
+            artifacts/*.mender
+            artifacts/*.json
+            artifacts/*-docker-compose.yaml
+          retention-days: 90
+
+      - name: Summary
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          echo "## Release ${VERSION}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Artifact: \`artifacts/retina-node-${VERSION}.mender\`" >> $GITHUB_STEP_SUMMARY
+          SIZE=$(jq -r '.artifact_size_mb' artifacts/retina-node-${VERSION}.json)
+          echo "Size: ${SIZE}MB" >> $GITHUB_STEP_SUMMARY
+
+      - name: Upload to GitHub Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/retina-node-${{ steps.version.outputs.version }}.mender
+            artifacts/retina-node-${{ steps.version.outputs.version }}.json
+            artifacts/retina-node-${{ steps.version.outputs.version }}-docker-compose.yaml
+          fail_on_unmatched_files: true
+
+      - name: Upload to Mender
+        if: github.event_name == 'push'
+        uses: mendersoftware/mender-gh-action-upload-artifact@master
+        with:
+          mender_pat: ${{ secrets.MENDER_SERVER_ACCESS_TOKEN_APP }}
+          mender_uri: https://hosted.mender.io
+          mender_artifact: artifacts/retina-node-${{ steps.version.outputs.version }}.mender
+          release_name: retina-node
+
+  # Desktop nodes run the release compose file plus docker-compose.desktop.yml,
+  # on amd64 or arm64. A separate job, so a desktop failure never holds back
+  # the Pi release.
+  desktop-assets:
+    name: Build desktop release files
+    needs: [build-artifact, build-mender-auth]
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" == "push" ]; then
+            echo "version=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download release compose file
+        uses: actions/download-artifact@v4
+        with:
+          name: mender-release-${{ steps.version.outputs.version }}
+          path: artifacts
+
       - name: Build desktop release files
         run: |
           VERSION="${{ steps.version.outputs.version }}"
@@ -87,45 +149,31 @@ jobs:
           fi
           cp desktop.env.example "artifacts/retina-node-${VERSION}-desktop.env.example"
 
+      # The desktop app installs the newest release that has both desktop
+      # files, so they are published only when every image they run is public
+      # and built for linux/amd64 and linux/arm64.
+      - name: Check desktop images
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          ./scripts/check_desktop_images.sh \
+            "artifacts/retina-node-${VERSION}-docker-compose.yaml" \
+            "artifacts/retina-node-${VERSION}-docker-compose.desktop.yaml" \
+            "artifacts/retina-node-${VERSION}-desktop.env.example"
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: mender-release-${{ steps.version.outputs.version }}
+          name: desktop-release-${{ steps.version.outputs.version }}
           path: |
-            artifacts/*.mender
-            artifacts/*.json
-            artifacts/*-docker-compose.yaml
             artifacts/*-docker-compose.desktop.yaml
             artifacts/*-desktop.env.example
           retention-days: 90
-
-      - name: Summary
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          echo "## Release ${VERSION}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "Artifact: \`artifacts/retina-node-${VERSION}.mender\`" >> $GITHUB_STEP_SUMMARY
-          SIZE=$(jq -r '.artifact_size_mb' artifacts/retina-node-${VERSION}.json)
-          echo "Size: ${SIZE}MB" >> $GITHUB_STEP_SUMMARY
-          echo "Desktop: \`retina-node-${VERSION}-docker-compose.desktop.yaml\`, \`retina-node-${VERSION}-desktop.env.example\`" >> $GITHUB_STEP_SUMMARY
 
       - name: Upload to GitHub Release
         if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            artifacts/retina-node-${{ steps.version.outputs.version }}.mender
-            artifacts/retina-node-${{ steps.version.outputs.version }}.json
-            artifacts/retina-node-${{ steps.version.outputs.version }}-docker-compose.yaml
             artifacts/retina-node-${{ steps.version.outputs.version }}-docker-compose.desktop.yaml
             artifacts/retina-node-${{ steps.version.outputs.version }}-desktop.env.example
           fail_on_unmatched_files: true
-
-      - name: Upload to Mender
-        if: github.event_name == 'push'
-        uses: mendersoftware/mender-gh-action-upload-artifact@master
-        with:
-          mender_pat: ${{ secrets.MENDER_SERVER_ACCESS_TOKEN_APP }}
-          mender_uri: https://hosted.mender.io
-          mender_artifact: artifacts/retina-node-${{ steps.version.outputs.version }}.mender
-          release_name: retina-node

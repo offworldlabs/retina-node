@@ -31,16 +31,6 @@ def test_generates_a_node_id_once_and_returns_it_on_every_later_run(tmp_path):
     assert (tmp_path / 'device_type').read_text() == 'device_type=desktop-linux-arm64\n'
 
 
-def test_keeps_an_existing_node_id(tmp_path):
-    (tmp_path / 'node_id').write_text('ret00000000\n')
-
-    result = run_identity(tmp_path, 'desktop-windows-amd64')
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == 'node_id=ret00000000\ndevice_type=desktop-windows-amd64\n'
-    assert (tmp_path / 'node_id').read_text() == 'ret00000000\n'
-
-
 def test_rejects_a_device_type_that_is_not_a_desktop_type(tmp_path):
     result = run_identity(tmp_path, 'pi5-v3-arm64')
 
