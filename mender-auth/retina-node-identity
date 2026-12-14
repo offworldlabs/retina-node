@@ -1,0 +1,101 @@
+#!/bin/sh
+# Device identity of a desktop RETINA node, and its Mender identity script.
+#
+# Makes sure the identity dir holds node_id ("ret" + 8 random lowercase hex
+# digits, created once and never rewritten) and device_type (Mender's
+# "device_type=<type>" format, from DEVICE_TYPE), then prints the identity
+# lines Mender sends with every auth request:
+#
+#   node_id=<id>
+#   device_type=<type>
+#
+# Safe to run concurrently on a fresh dir: every run prints the same id.
+
+set -eu
+export LC_ALL=C
+
+dir=${RETINA_IDENTITY_DIR:-/data/mender}
+node_id_file=$dir/node_id
+device_type_file=$dir/device_type
+
+fail() {
+    echo "retina-node-identity: $*" >&2
+    exit 1
+}
+
+device_type=${DEVICE_TYPE:-}
+case $device_type in
+    desktop-macos-arm64 | desktop-macos-amd64 | \
+        desktop-linux-arm64 | desktop-linux-amd64 | \
+        desktop-windows-arm64 | desktop-windows-amd64) ;;
+    *) fail "DEVICE_TYPE '$device_type' is not desktop-(macos|linux|windows)-(arm64|amd64)" ;;
+esac
+
+is_node_id() {
+    case $1 in
+        ret[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) return 0 ;;
+    esac
+    return 1
+}
+
+# Content of a file without leading and trailing whitespace.
+read_trimmed() {
+    value=$(cat "$1") || return
+    value=${value#"${value%%[![:space:]]*}"}
+    value=${value%"${value##*[![:space:]]}"}
+    printf '%s' "$value"
+}
+
+new_temp() {
+    (umask 077 && mktemp "$dir/.$1.XXXXXX")
+}
+
+mkdir -p "$dir"
+
+current=
+blank=
+if [ -e "$node_id_file" ]; then
+    current=$(read_trimmed "$node_id_file") || fail "cannot read $node_id_file"
+    if [ -z "$current" ]; then
+        blank=1
+    elif ! is_node_id "$current"; then
+        fail "$node_id_file holds '$current', not a node id; refusing to replace it"
+    fi
+fi
+
+if [ -z "$current" ]; then
+    hex=$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')
+    generated=ret$hex
+    is_node_id "$generated" || fail "could not generate a node id from /dev/urandom"
+
+    tmp=$(new_temp node_id)
+    printf '%s\n' "$generated" >"$tmp"
+    # The id is on disk before the file becomes node_id, so a crash right
+    # after cannot leave node_id empty.
+    sync "$tmp"
+    if [ -n "$blank" ]; then
+        # An empty or blank file holds no id to keep: replace it whole.
+        mv -f "$tmp" "$node_id_file"
+    elif ! ln "$tmp" "$node_id_file" 2>/dev/null && [ ! -e "$node_id_file" ]; then
+        rm -f "$tmp"
+        fail "could not create $node_id_file"
+    fi
+    # A failed link with node_id present means a concurrent first run created
+    # it first: its id wins and is read back below.
+    rm -f "$tmp"
+    # Keeps the new node_id entry across a power loss.
+    sync "$dir"
+fi
+
+node_id=$(read_trimmed "$node_id_file") || fail "cannot read $node_id_file"
+is_node_id "$node_id" || fail "$node_id_file holds '$node_id', not a node id"
+
+if ! printf 'device_type=%s\n' "$device_type" | cmp -s - "$device_type_file"; then
+    tmp=$(new_temp device_type)
+    printf 'device_type=%s\n' "$device_type" >"$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$device_type_file"
+fi
+
+echo "node_id=$node_id"
+echo "device_type=$device_type"
