@@ -87,3 +87,7 @@ jobs:
           docker load -i /tmp/retina-config-merger.tar
           docker tag retina-config-merger:${{ inputs.tag }} ghcr.io/offworldlabs/retina-config-merger:${{ inputs.tag }}
           docker push ghcr.io/offworldlabs/retina-config-merger:${{ inputs.tag }}
+          # Second tag for the iq-recorder service: the artifact generator needs a
+          # distinct image name per service. Same image, same package.
+          docker tag retina-config-merger:${{ inputs.tag }} ghcr.io/offworldlabs/retina-config-merger:${{ inputs.tag }}-iqrec
+          docker push ghcr.io/offworldlabs/retina-config-merger:${{ inputs.tag }}-iqrec

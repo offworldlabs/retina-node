@@ -42,3 +42,7 @@ ignore = [
 [lint.per-file-ignores]
 "tests/*" = ["S", "B"]
 "scripts/*" = ["S", "E"]
+# Vendored unchanged from blah2-arm; fixed there, not here.
+"iq-recorder/blah2_iq.py" = ["UP", "S108"]
+"iq-recorder/test/*" = ["S", "B"]
+"tools/drone-dev/test_*" = ["S", "B"]

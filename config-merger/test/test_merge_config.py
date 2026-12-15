@@ -71,6 +71,24 @@ class TestConfigMerge(unittest.TestCase):
         self.assertNotEqual(os.stat(output).st_ino, before)
         self.assertEqual(self.read_yaml(output)['network']['ip'], '0.0.0.0')
 
+    def test_dev_build_iq_cache_reaches_blah2_and_user_can_switch_it_off(self):
+        """The drone dev build ships process.iqCache on. A node's user.yml does
+        not mention it, so the merged config must carry it from the real
+        defaults, and a user.yml override must be able to turn it off again."""
+        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        for name in ('default.yml', 'forced.yml'):
+            shutil.copy(os.path.join(repo, 'config', name), self.defaults_dir)
+        user = os.path.join(self.config_dir, 'user.yml')
+        self.write_yaml(user, {'process': {'data': {'cpi': 0.5}, 'detection': {'minDelay': 1, 'nCentroid': 3}}})
+        merged = self.read_yaml(self.run_merge())
+        self.assertEqual(merged['process']['iqCache'], {'enable': True, 'nCpi': 48})
+        self.assertEqual(merged['process']['detection']['minDelay'], 1)
+        self.assertEqual(merged['process']['data']['cpi'], 0.5)
+
+        self.write_yaml(user, {'process': {'iqCache': {'enable': False}}})
+        merged = self.read_yaml(self.run_merge())
+        self.assertFalse(merged['process']['iqCache']['enable'])
+
     def test_defaults_only(self):
         """Test merge with only default.yml"""
         default_config = {

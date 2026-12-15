@@ -30,7 +30,7 @@ services:
 
   config-merger:
     restart: "no"  # Run once and exit
-    image: ghcr.io/offworldlabs/retina-config-merger:${CONFIG_MERGER_V:-v0.4.9.0}
+    image: ghcr.io/offworldlabs/retina-config-merger:${CONFIG_MERGER_V:-v0.4.9.0-drone1}
     volumes:
       - ${CONFIG_DIR:-/data/retina-node/config}:/data/retina-node/config
       - ${MENDER_COMPOSE_DIR:-/data/mender-docker-compose}:/data/mender-docker-compose
@@ -48,7 +48,7 @@ services:
 
   blah2:
     restart: always
-    image: ghcr.io/offworldlabs/blah2:${BLAH2_V:-v0.9.0}
+    image: ghcr.io/offworldlabs/blah2:${BLAH2_V:-v0.9.0-iqcache1}
     tty: true
     depends_on:
       config-merger:
@@ -57,6 +57,8 @@ services:
         condition: service_started
     environment:
       - BLAH2_VERBOSE=false
+      # Recorded in the IQ cache header, so a recording names the build that made it.
+      - BLAH2_IMAGE=ghcr.io/offworldlabs/blah2:${BLAH2_V:-v0.9.0-iqcache1}
     volumes:
       - ${CONFIG_DIR:-/data/retina-node/config}:/opt/blah2/config:ro
       - ${DATA_DIR:-/data/retina-node}/blah2/save:/opt/blah2/save
@@ -72,7 +74,7 @@ services:
 
   blah2_web:
     restart: always
-    image: ghcr.io/offworldlabs/blah2-web:${BLAH2_V:-v0.9.0}
+    image: ghcr.io/offworldlabs/blah2-web:${BLAH2_V:-v0.9.0-iqcache1}
     ports:
       - "${BLAH2_WEB_PORT:-49152}:80"
     networks:
@@ -81,7 +83,7 @@ services:
 
   blah2_api:
     restart: always
-    image: ghcr.io/offworldlabs/blah2-api:${BLAH2_V:-v0.9.0}
+    image: ghcr.io/offworldlabs/blah2-api:${BLAH2_V:-v0.9.0-iqcache1}
     depends_on:
       config-merger:
         condition: service_completed_successfully
@@ -93,7 +95,7 @@ services:
 
   blah2_host:
     restart: always
-    image: ghcr.io/offworldlabs/blah2-host:${BLAH2_V:-v0.9.0}
+    image: ghcr.io/offworldlabs/blah2-host:${BLAH2_V:-v0.9.0-iqcache1}
     ports:
       - "${BLAH2_HOST_PORT:-8080}:80"
     networks:
@@ -157,6 +159,56 @@ services:
     container_name: adsb2dd
     environment:
       - TZ=${TZ:-UTC}
+
+  # Developer tooling: record-once saver for blah2's raw IQ cache. See
+  # docs/drone-dev-build.md. It answers 404 unless the node is in developer mode.
+  #
+  # The mounts are the safety boundary, not just the code: the only writable
+  # path is its own recordings folder, so it cannot touch the OS slots, /boot,
+  # Docker's storage or Mender's state. /dev/shm and the flags are read-only.
+  # No docker socket, no privileges, no host network.
+  #
+  # Known trade-off: the flags folder is retina-gui's whole data folder, which
+  # also holds its secret key and SSH keys, visible here read-only. It has to be
+  # the folder, not single files: a bind mount of a flag file that does not exist
+  # yet would make docker create a directory with that name and break
+  # retina-gui's own update detection. The recorder reads three file names in it
+  # (developer-mode, install.lock, mender-update.status) and serves no files.
+  #
+  # The image is the config-merger image under a second tag. gen_docker-compose
+  # downloads one archive per image: line and cannot take the same name twice,
+  # and a second tag of an existing package needs no new registry permissions.
+  iq-recorder:
+    restart: unless-stopped
+    image: ghcr.io/offworldlabs/retina-config-merger:${IQ_RECORDER_V:-v0.4.9.0-drone1-iqrec}
+    command: python3 /opt/iq-recorder/iq_recorder.py
+    working_dir: /opt/iq-recorder
+    ports:
+      - "${IQ_RECORDER_PORT:-8091}:8091"
+    networks:
+      - blah2
+    volumes:
+      - ${IQ_RECORD_DIR:-/data/iq-recordings}:/recordings
+      - /dev/shm:/dev/shm:ro
+      - ${RETINA_GUI_DATA_DIR:-/data/retina-gui}:/flags:ro
+    environment:
+      - RECORD_DIR=/recordings
+      - FLAGS_DIR=/flags
+      # Floors on the data partition. The code refuses anything lower than
+      # 5 GB to stop and stop + 2 GB to start, whatever is set here.
+      - MIN_FREE_START_GB=12
+      - MIN_FREE_STOP_GB=5
+      - MAX_MINUTES=15
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 160m
+    cpus: 1.0
+    container_name: iq-recorder
 
   retina-spectrum:
     profiles: [spectrum]
@@ -274,7 +326,7 @@ services:
       # Image tags, so `versions` in the heartbeat reports something true.
       # RETINA_NODE_V has no source on a node yet; it is passed so it starts
       # working the moment owl-os provides one.
-      - BLAH2_V=${BLAH2_V:-v0.9.0}
+      - BLAH2_V=${BLAH2_V:-v0.9.0-iqcache1}
       - OWL_OS_V=${OWL_OS_V:-}
       - RETINA_NODE_V=${RETINA_NODE_V:-}
       # The same variable, and the same default, that pins retina-tracker's

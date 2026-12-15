@@ -45,6 +45,12 @@ process:
     # See blah2-arm's config/README.md.
     maxReportedDoppler: 1000
     nCentroid: 6
+  # Developer build only: keeps the raw IQ of the last nCpi CPIs in RAM
+  # (/dev/shm/blah2-iq, 8 MB per CPI, 384 MB at 48) for the iq-recorder service
+  # to save on request. See blah2-arm docs/iq-cache.md and docs/drone-dev-build.md.
+  iqCache:
+    enable: true
+    nCpi: 48
 
 network:
   ip: 0.0.0.0
