@@ -34,7 +34,10 @@ services:
   # The SDRplay API service, which a Pi runs on the host. It gets the same
   # /dev/shm, USB and host pid namespace as blah2 and retina-spectrum. Without
   # an RSPduo on USB it logs and waits instead of crash-looping; exec keeps the
-  # service as the container's main process.
+  # service as the container's main process. With BLAH2_CAPTURE_TYPE=Network
+  # (macOS) the radio sits behind a bridge on the host and blah2 reads it over
+  # TCP, so the service is not started: the container idles, and the trap
+  # makes it stop on TERM, which PID 1 would otherwise ignore.
   sdrplay-api:
     restart: always
     image: ghcr.io/offworldlabs/blah2:${BLAH2_V:-v0.9.0}
@@ -44,7 +47,20 @@ services:
     network_mode: host
     pid: "host"
     privileged: true  # Required for USB SDR access
-    command: bash -c "/opt/blah2/wait-for-rspduo.sh && exec /usr/local/bin/sdrplay_apiService"
+    environment:
+      - BLAH2_CAPTURE_TYPE=${BLAH2_CAPTURE_TYPE:-}
+      - BLAH2_CAPTURE_HOST=${BLAH2_CAPTURE_HOST:-}
+      - BLAH2_CAPTURE_PORT=${BLAH2_CAPTURE_PORT:-}
+    command:
+      - bash
+      - -c
+      - |
+        if [ "$$BLAH2_CAPTURE_TYPE" = Network ]; then
+          echo "capture source is Network (radio bridge on the host); SDRplay API service not started"
+          trap 'kill $$! 2>/dev/null; exit 0' TERM INT
+          while :; do sleep 3600 & wait $$!; done
+        fi
+        /opt/blah2/wait-for-rspduo.sh && exec /usr/local/bin/sdrplay_apiService
     container_name: sdrplay-api
 
   # Creates node_id and device_type under MENDER_DATA_DIR if they are missing,
@@ -120,6 +136,10 @@ services:
         condition: service_started
     # The Pi list without the host SDRplay lib: the image has its own, and a
     # desktop has no host copy to mount.
+    environment:
+      - BLAH2_CAPTURE_TYPE=${BLAH2_CAPTURE_TYPE:-}
+      - BLAH2_CAPTURE_HOST=${BLAH2_CAPTURE_HOST:-}
+      - BLAH2_CAPTURE_PORT=${BLAH2_CAPTURE_PORT:-}
     volumes: !override
       - ${CONFIG_DIR:-/data/retina-node/config}:/opt/blah2/config:ro
       - ${DATA_DIR:-/data/retina-node}/blah2/save:/opt/blah2/save
