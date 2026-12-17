@@ -258,6 +258,11 @@ services:
       # directory, and a directory named artifact_info in /etc/mender would
       # break Mender on a host that somehow lacked the file. A retina-telemetry
       # from before it learned to read the file ignores the mount.
+      #
+      # Only owl-os has /etc/mender. Anywhere else this default would have
+      # Docker create it, or refuse the mount: standalone sets MENDER_CONF_DIR
+      # (.env.example), and a desktop node must leave this mount out of
+      # retina-telemetry's volumes in docker-compose.desktop.yml.
       - ${MENDER_CONF_DIR:-/etc/mender}:/host/etc-mender:ro
       - ${CONFIG_DIR:-/data/retina-node/config}:/data/retina-node/config:ro
       # retina-gui's device state, for the telemetry consent record. Read-only:

@@ -118,6 +118,9 @@ SKIP_CONFIG_MERGER=true # We ignore this container as it is for fleet config man
 CONFIG_DIR=./config
 DATA_DIR=./data
 
+# Not on owl-os: keeps Docker from creating /etc/mender (see below)
+MENDER_CONF_DIR=./data/mender-conf
+
 # ADSB Location (should match config/config.yml)
 RECEIVER_LAT=37.7644
 RECEIVER_LON=-122.3954
@@ -137,6 +140,14 @@ ADSBLOL_RADIUS=40
 ```
 
 For development, uncomment and edit the image versions in `.env` to quickly switch between versions without modifying docker-compose.yml.
+
+`MENDER_CONF_DIR` is where the stack looks for Mender's own configuration.
+On owl-os that is `/etc/mender`, which is the default, and retina-telemetry
+reads the installed OS release from it. On any other machine there is no such
+directory: left at the default, Docker on Linux creates an empty, root-owned
+`/etc/mender`, and Docker Desktop on macOS refuses the mount, so
+retina-telemetry does not start. `.env.example` sets it to a directory under
+`./data` for that reason. Remove the line only on owl-os.
 
 ### `config/config.yml` - blah2 Settings
 
