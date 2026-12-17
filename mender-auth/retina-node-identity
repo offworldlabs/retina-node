@@ -70,6 +70,8 @@ if [ -z "$current" ]; then
 
     tmp=$(new_temp node_id)
     printf '%s\n' "$generated" >"$tmp"
+    # The desktop app reads node_id as the desktop user, and the id is public.
+    chmod 0644 "$tmp"
     # The id is on disk before the file becomes node_id, so a crash right
     # after cannot leave node_id empty.
     sync "$tmp"
