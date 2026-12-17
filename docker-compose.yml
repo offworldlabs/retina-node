@@ -251,6 +251,19 @@ services:
       # else — it is never derived — and these files are 0600 root-owned, which
       # is the only reason this container runs as root.
       - ${MENDER_DATA_DIR:-/data/mender}:/data/mender:ro
+      # Mender's record of the installed OS artifact, /etc/mender/artifact_info,
+      # which is where `versions.owl_os` in the heartbeat comes from. It is part
+      # of the root filesystem, so an OS update replaces it. The directory is
+      # mounted rather than the file: Docker creates a missing bind source as a
+      # directory, and a directory named artifact_info in /etc/mender would
+      # break Mender on a host that somehow lacked the file. A retina-telemetry
+      # from before it learned to read the file ignores the mount.
+      #
+      # Only owl-os has /etc/mender. Anywhere else this default would have
+      # Docker create it, or refuse the mount: standalone sets MENDER_CONF_DIR
+      # (.env.example), and a desktop node must leave this mount out of
+      # retina-telemetry's volumes in docker-compose.desktop.yml.
+      - ${MENDER_CONF_DIR:-/etc/mender}:/host/etc-mender:ro
       - ${CONFIG_DIR:-/data/retina-node/config}:/data/retina-node/config:ro
       # retina-gui's device state, for the telemetry consent record. Read-only:
       # retina-gui writes it, we only ever read. Needs retina-gui >= v0.7.0,
@@ -272,8 +285,12 @@ services:
       # fiction. /data/mender is mounted, read-only, and on the same filesystem.
       - DISK_PATH=/data/mender
       # Image tags, so `versions` in the heartbeat reports something true.
-      # RETINA_NODE_V has no source on a node yet; it is passed so it starts
-      # working the moment owl-os provides one.
+      # RETINA_NODE_V is this stack's own release. Nothing on a node sets it:
+      # scripts/build_mender_artifact.sh writes the artifact's name over the
+      # empty default below when it builds the manifest, so a node reports the
+      # release Mender installed, in Mender's own spelling
+      # (retina-node-v0.4.9.0). OWL_OS_V stays empty on a node, and
+      # retina-telemetry reads the OS release from the mount above instead.
       - BLAH2_V=${BLAH2_V:-v0.9.0}
       - OWL_OS_V=${OWL_OS_V:-}
       - RETINA_NODE_V=${RETINA_NODE_V:-}
