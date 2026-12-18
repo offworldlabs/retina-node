@@ -1,0 +1,156 @@
+# Desktop install
+
+Run a retina node on a desktop computer (macOS, Windows or a Linux desktop) with Docker.
+
+The stack is the one a Pi runs: `docker-compose.yml` and the same images. A second file, `docker-compose.desktop.yml`, is laid over it as a compose override. It adds the pieces a Pi gets from its operating system (the SDRplay API service, the node identity, the web GUI) and drops the host SDRplay library mount. The RETINA Node desktop app normally does everything below. This page describes what the app sets up and how to run the stack by hand on Linux.
+
+For a Pi or any Linux board with the SDRplay library installed on the host, see [README.md](README.md) and [STANDALONE.md](STANDALONE.md).
+
+## Installed layout
+
+Everything lives under one directory, `<root>`. The default is `~/.retina-node`. The path must be absolute and must not contain spaces.
+
+```
+<root>/
+  desktop.env
+  retina-node/
+    config/                  user.yml and the merged config.yml
+    blah2/save, blah2/test   blah2 captures
+    retina-tracker/output    tracker output
+  mender/                    node_id, device_type
+  retina-gui/                GUI state
+  retina-telemetry/          telemetry token and status
+  mender-docker-compose/
+    current/manifests/
+      docker-compose.yaml            release file, same as the Pi
+      docker-compose.override.yaml   the desktop override
+      .env                           written by config-merger
+```
+
+`config/user.yml` is created from the defaults on the first run if it is missing. The setup wizard in retina-gui fills it in.
+
+## desktop.env
+
+`desktop.env.example` lists every setting with a reason for each. The paths above, the device type and the published ports come from this file. It is plain `KEY=VALUE` lines with absolute paths: no `export`, no quotes and no `$`.
+
+Every compose call for the node loads it as process environment:
+
+```bash
+set -a; . <root>/desktop.env; set +a
+```
+
+It is not copied into `manifests/.env`. config-merger rewrites that file on every run. A compose call without `desktop.env` loaded stops with a "load desktop.env into the environment" message.
+
+`DEVICE_TYPE` must match `desktop-(macos|linux|windows)-(arm64|amd64)`.
+
+A desktop node does not run Mender. The `mender` directory has that name because the stack reads `node_id` and `device_type` from the same place on a Pi. The `node-identity` service creates both files on the first run and never changes an existing `node_id`.
+
+## Run it by hand on Linux
+
+Needs Docker Engine with Docker Compose 2.24.4 or later (`docker compose version`). The override uses `!override`, which that version introduced: [Compose startup](https://docs.docker.com/desktop/features/vmm/performance-checks/compose-startup/) says "The !override marker needs Compose 2.24.4 or later". Older versions accept the file but ignore `!override`, so blah2 keeps the host library mount; check `docker compose version` first.
+
+Each release publishes three assets on its GitHub release: `retina-node-<version>-docker-compose.yaml`, `retina-node-<version>-docker-compose.desktop.yaml` and `retina-node-<version>-desktop.env.example`. Use the same version for all three. A release carries the desktop assets only when every image in the stack is multi-arch (amd64 and arm64) and public; the app skips a release without them.
+
+```bash
+VERSION=vX.Y.Z.W   # a retina-node release that publishes the desktop assets
+ROOT="$HOME/.retina-node"
+BASE="https://github.com/offworldlabs/retina-node/releases/download/$VERSION"
+MANIFESTS="$ROOT/mender-docker-compose/current/manifests"
+
+mkdir -p "$MANIFESTS" "$ROOT/retina-node/config" "$ROOT/mender" "$ROOT/retina-gui" "$ROOT/retina-telemetry"
+curl -fL -o "$MANIFESTS/docker-compose.yaml" "$BASE/retina-node-$VERSION-docker-compose.yaml"
+curl -fL -o "$MANIFESTS/docker-compose.override.yaml" "$BASE/retina-node-$VERSION-docker-compose.desktop.yaml"
+curl -fL -o "$ROOT/desktop.env" "$BASE/retina-node-$VERSION-desktop.env.example"
+
+# Put the real root in the paths and set the device type (desktop-linux-amd64 or desktop-linux-arm64).
+sed -i.bak -e "s|/Users/you/.retina-node|$ROOT|g" -e "s|^DEVICE_TYPE=.*|DEVICE_TYPE=desktop-linux-amd64|" "$ROOT/desktop.env"
+rm "$ROOT/desktop.env.bak"
+chmod 600 "$ROOT/desktop.env"
+
+set -a; . "$ROOT/desktop.env"; set +a
+cd "$MENDER_COMPOSE_DIR/current/manifests"
+docker compose -p retina-node pull
+docker compose -p retina-node up -d
+```
+
+Then open `http://localhost:8079` for the setup wizard.
+
+Compose runs in the manifests directory with `-p retina-node` and no `-f`, so it picks up `docker-compose.yaml` and `docker-compose.override.yaml` by name. Run the `set -a` and `cd` lines again in any new shell before the commands below.
+
+```bash
+docker compose -p retina-node ps
+docker compose -p retina-node logs -f blah2 sdrplay-api
+docker compose -p retina-node down
+```
+
+Linux Docker Engine runs host networking natively. The user needs access to `/var/run/docker.sock`, which retina-gui mounts.
+
+## Ports
+
+The compose file uses host networking for most services, so their ports are fixed and cannot be remapped. The rest are published ports, set in `desktop.env`.
+
+| Service | Pi | Desktop | Set by |
+|---------|----|---------|--------|
+| retina-gui | 80 (host app, not in the compose file) | 8079 | `RETINA_GUI_PORT` |
+| blah2 web | 49152 | 49152 | `BLAH2_WEB_PORT` |
+| blah2 host | 8080 | 8077 | `BLAH2_HOST_PORT` |
+| tar1090 | 8078 | 8078 | `TAR1090_PORT` |
+| adsb2dd | 49155 | 49155 | fixed |
+| retina-spectrum | 3020 | 3020 | fixed, only with the `spectrum` profile |
+| blah2, blah2-api | 3000, 3001, 3002, 4000-4003 | same | fixed |
+| retina-tracker | 30100, 30101 (loopback only) | same | fixed |
+
+Port 49152 stays because the radar controller card in retina-gui links to it. Port 8078 stays because blah2 reads ADS-B truth from `localhost:8078` (`truth.adsb.tar1090` in `config/default.yml`). The blah2 host port moved off 8080, which is a common development server port, and nothing links to it. If another program already uses one of these ports, the matching container cannot start.
+
+On desktop, every URL is `http://localhost:<port>`.
+
+Every port listens on 127.0.0.1 only, so only this computer can open them. Other devices on the network cannot. The override sets:
+
+| Setting | Value |
+|---------|-------|
+| published ports (blah2 web, blah2 host, tar1090) | bound to `127.0.0.1` |
+| blah2-api `BLAH2_API_HOST` | `127.0.0.1` |
+| blah2-api `BLAH2_INGEST_HOST` | `127.0.0.1` |
+| adsb2dd `HOST` | `127.0.0.1` |
+| adsb2dd `NODE_OPTIONS` | `--dns-result-order=ipv4first` |
+| retina-spectrum `RETINA_SPECTRUM_HOST` | `127.0.0.1` |
+
+The blah2-api listens on loopback only, not on `172.17.0.1`: on native Linux that docker0 gateway is an address of the host that the network can route to. So blah2 host's `/api` proxy is not served on desktop; use port 3000 instead. adsb2dd gets `--dns-result-order=ipv4first` because Node 18 resolves `localhost` to `::1` first, which tar1090 does not listen on.
+
+## Docker Desktop
+
+macOS and Windows run Docker inside Docker Desktop's VM. What the stack needs from it:
+
+- Docker Desktop 4.34 or later. Host networking is supported from 4.34 ([host network driver](https://docs.docker.com/engine/network/drivers/host/): "Host networking is supported on Docker Desktop version 4.34 and later"), and 4.27.2 is the first release that bundles Compose 2.24.5 ([release notes](https://docs.docker.com/desktop/release-notes/)). Version 4.34 requires signing in to Docker to use host networking; the 4.35.0 notes say "The host networking feature no longer requires users to be signed-in in order to use it."
+- Host networking turned on: Settings > Resources > Network > Enable host networking, then Apply and restart. It does not work with Enhanced Container Isolation, and only Linux containers are supported.
+- The data root under a shared directory. On macOS `/Users` is shared by default, so the default `~/.retina-node` works. A root elsewhere has to be added under Resources > File sharing, or Docker reports "Mounts denied". The Docker Desktop settings page lists file sharing for the Hyper-V backend on Windows and does not describe it for WSL 2, so the Windows form of the data root is not covered here.
+- The Docker socket. retina-gui mounts `/var/run/docker.sock`, which Docker Desktop provides inside its VM, and runs compose through it. It also mounts the data root at the same path as on the host, because the Docker daemon reads every bind mount source in the compose files as a host path.
+
+## SDRplay API
+
+The blah2 image and the retina-spectrum image carry the SDRplay API 3.15.2 library and service, taken from blah2-arm's vendored `lib/sdrplay-3.15.2`. The `sdrplay-api` container runs that service. The desktop app ships none of it, and nothing from SDRplay is installed on the host.
+
+A host that already runs SDRplay's own service (the [STANDALONE.md](STANDALONE.md) setup) should stop it before the desktop stack starts, since the container runs its own.
+
+## USB
+
+Getting the RSPduo into Docker Desktop's VM on macOS and Windows is not done yet. Until it is, `sdrplay-api` and blah2 log `no RSPduo found on USB (vendor 1df7), waiting` and keep waiting, and the rest of the stack runs.
+
+On Linux with Docker Engine, `sdrplay-api` and blah2 get the same USB, `/dev/shm` and pid mounts as on a Pi. This is not yet proven on hardware.
+
+## Updates
+
+A node updates to a newer release with the same three assets from that release tag. The app fetches them and applies them. By hand, download the two compose files again into the manifests directory, compare the new `desktop.env.example` with your `desktop.env` for added keys, then run `pull` and `up -d` as above.
+
+## Release checklist
+
+Before tagging a retina-node release that carries the desktop assets:
+
+- Make the GHCR package `retina-gui` public after its first push. The gate reads images anonymously, so a private package fails it.
+- Run the retina-gui image build (workflow dispatch) before the first retina-node tag that carries desktop assets, so the `RETINA_GUI_V` image exists.
+- Point `BLAH2_V` and `SPECTRUM_V` at the first tags that carry the SDRplay files in blah2 and the listen-address settings (`BLAH2_API_HOST`, `RETINA_SPECTRUM_HOST`). Older tags ignore those settings and listen on every interface.
+- The desktop assets appear only once every image lists linux/amd64 and linux/arm64. `scripts/check_desktop_images.sh` checks this. To run it before tagging:
+
+```bash
+scripts/check_desktop_images.sh docker-compose.yml docker-compose.desktop.yml desktop.env.example
+```
