@@ -123,6 +123,7 @@ services:
       - BLAH2_CAPTURE_TYPE=${BLAH2_CAPTURE_TYPE:-}
       - BLAH2_CAPTURE_HOST=${BLAH2_CAPTURE_HOST:-}
       - BLAH2_CAPTURE_PORT=${BLAH2_CAPTURE_PORT:-}
+      - BLAH2_CAPTURE_LISTEN=${BLAH2_CAPTURE_LISTEN:-}
     volumes: !override
       - ${CONFIG_DIR:-/data/retina-node/config}:/opt/blah2/config:ro
       - ${DATA_DIR:-/data/retina-node}/blah2/save:/opt/blah2/save
