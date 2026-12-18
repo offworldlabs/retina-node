@@ -55,6 +55,8 @@ def _env_float(name: str, default: float) -> float:
 @dataclass
 class Settings:
     record_dir: str = os.environ.get("RECORD_DIR", "/recordings")
+    # Where record_dir is on the node itself, so the page can say where a recording really is.
+    host_record_dir: str = os.environ.get("HOST_RECORD_DIR", "/data/iq-recordings")
     flags_dir: str = os.environ.get("FLAGS_DIR", "/flags")
     cache_path: str = os.environ.get("IQ_CACHE_PATH", blah2_iq.DEFAULT_PATH)
     min_free_start_gb: float = _env_float("MIN_FREE_START_GB", 12.0)
@@ -143,6 +145,37 @@ def preflight(settings: Settings, minutes: float, free=free_bytes) -> list[str]:
             f"{settings.min_free_stop_gb:g} GB free ({have / GB:.1f} GB free now). Delete old recordings or shorten it."
         )
     return reasons
+
+
+def max_minutes_now(settings: Settings, free=free_bytes) -> float:
+    """The longest recording that would be allowed right now, in minutes (0 if none).
+
+    Free space above the stop floor, at the cache's data rate, capped at
+    max_minutes and rounded down to half a minute. A 0.1 GB margin keeps the
+    answer inside what preflight will accept a moment later.
+    """
+    cache = open_cache(settings)
+    if cache is None:
+        return 0.0
+    try:
+        rate = bytes_per_second(cache)
+    finally:
+        cache.close()
+    try:
+        os.makedirs(settings.record_dir, exist_ok=True)
+        have = free(settings.record_dir)
+    except OSError:
+        return 0.0
+    if have < settings.min_free_start_gb * GB:
+        return 0.0
+    usable = have - (settings.min_free_stop_gb + 0.1) * GB
+    minutes = min(settings.max_minutes, usable / rate / 60)
+    return max(0.0, int(minutes * 2) / 2)
+
+
+def host_path(settings: Settings, folder: str | None) -> str | None:
+    """A recording folder as its path on the node, not inside the container."""
+    return os.path.join(settings.host_record_dir, os.path.basename(folder)) if folder else None
 
 
 @dataclass
@@ -386,23 +419,25 @@ def delete_recording(settings: Settings, name: str, busy_folder: str | None) -> 
 # -- the page -------------------------------------------------------------------
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Raw signal recorder</title><style>
+<title>Raw signal recorder</title>{refresh}<style>
 body{{font:15px system-ui,sans-serif;max-width:760px;margin:24px auto;padding:0 16px;color:#1b2530}}
 h1{{font-size:20px}} .box{{border:1px solid #c7d1da;border-radius:8px;padding:14px 16px;margin:14px 0}}
 .warn{{border-left:4px solid #b5762a}} table{{border-collapse:collapse;width:100%}} td,th{{text-align:left;padding:5px 10px 5px 0;border-bottom:1px solid #e2e8ee}}
 input[type=number]{{width:80px;font:inherit}} button{{font:inherit;padding:5px 12px;border-radius:6px;border:1px solid #1b2530;background:#fff;cursor:pointer}}
-.muted{{color:#5c6b7a;font-size:13px}}</style></head><body>
+.muted{{color:#5c6b7a;font-size:13px}} .big{{font-size:18px;padding:12px 22px;background:#1b2530;color:#fff;border-radius:8px}}
+.big:disabled{{background:#c7d1da;border-color:#c7d1da;cursor:default}} code{{background:#eef2f5;padding:1px 5px;border-radius:4px}} details{{margin-top:12px}}</style></head><body>
 <h1>Raw signal recorder <span class="muted">developer tool</span></h1>
-<div class="box"><b>Status:</b> {phase}. {message}{progress}</div>
+<div class="box"><b>Status:</b> {phase}. {message}{progress}{saved}</div>
 {refusals}
-<div class="box"><b>Free on the data partition:</b> {free:.1f} GB.
-<span class="muted">Starts only with {start_floor:g} GB or more free, stops at {stop_floor:g} GB. About {rate} GB per minute.</span></div>
-<div class="box"><form method="post" action="start">
+<div class="box"><form method="post" action="start"><input type="hidden" name="delay" value="0"><input type="hidden" name="minutes" value="max">
+<button class="big" {big_disabled}>Start recording</button></form>
+<p><b>{can_record}</b></p>
+<p class="muted">{free:.1f} GB free on the data partition, about {rate} GB per minute. It always leaves {stop_floor:g} GB free and needs {start_floor:g} GB free to start. It stops by itself. Nothing is overwritten. It will not start, and it stops, if an update begins.</p>
+<form method="post" action="cancel"><button {cancel_disabled}>Stop / cancel</button></form>
+<details><summary>Start later, or choose the length</summary><form method="post" action="start" style="margin-top:8px">
 Start in <input type="number" name="delay" value="3" min="0" max="{max_delay:g}" step="0.5"> minutes,
-record for <input type="number" name="minutes" value="8" min="0.5" max="{max_minutes:g}" step="0.5"> minutes
-<button {start_disabled}>Arm one recording</button></form>
-<form method="post" action="cancel" style="margin-top:8px"><button {cancel_disabled}>Cancel</button></form>
-<p class="muted">It records once and stops. Nothing is overwritten. It will not start, and it stops, if an update begins.</p></div>
+record for <input type="number" name="minutes" value="{default_minutes:g}" min="0.5" max="{max_minutes:g}" step="0.5"> minutes
+<button {start_disabled}>Arm one recording</button></form></details></div>
 <div class="box"><b>Recordings</b>{recordings}</div>
 </body></html>"""
 
@@ -421,7 +456,7 @@ def render(rec: Recorder) -> str:
         refusals = '<div class="box warn"><b>Not started:</b><ul>' + "".join(
             f"<li>{html.escape(r)}</li>" for r in st.refusals) + "</ul></div>"
     try:
-        free = free_bytes(s.record_dir) / GB
+        free = rec._free(s.record_dir) / GB
     except OSError:
         free = 0.0
     cache = open_cache(s)
@@ -429,16 +464,33 @@ def render(rec: Recorder) -> str:
     if cache is not None:
         rate = f"{bytes_per_second(cache) * 60 / GB:.2f}"
         cache.close()
+    limit = max_minutes_now(s, rec._free)
+    if cache is None:
+        can_record = "Cannot record: blah2's signal cache is not there."
+    elif limit <= 0:
+        can_record = f"Cannot record: {free:.1f} GB free, and {s.min_free_start_gb:g} GB is needed. Delete a recording below."
+    elif limit >= s.max_minutes:
+        can_record = f"Will record for {limit:g} minutes (the limit), then stop."
+    else:
+        can_record = f"Will record for {limit:g} minutes, which is all the free space allows, then stop."
+    saved = ""
+    if st.folder and st.phase in ("recording", "done"):
+        verb = "Saving to" if st.phase == "recording" else "Saved in"
+        saved = (f"<br><b>{verb}:</b> <code>{html.escape(host_path(s, st.folder))}</code> "
+                 f'<span class="muted">one file per CPI, named &lt;time in ms&gt;.iq, plus recording.json and config.yml</span>')
     rows = ""
     for r in list_recordings(s):
         state = "complete" if r["complete"] else "incomplete"
-        rows += (f"<tr><td>{html.escape(r['name'])}</td><td>{r['bytes'] / GB:.2f} GB</td><td>{r['frames'] or 0} CPIs</td>"
+        rows += (f"<tr><td><code>{html.escape(os.path.join(s.host_record_dir, r['name']))}</code></td><td>{r['bytes'] / GB:.2f} GB</td><td>{r['frames'] or 0} CPIs</td>"
                  f"<td>{state}: {html.escape(str(r['stop_reason'] or 'no end recorded'))}</td>"
                  f'<td><form method="post" action="delete"><input type="hidden" name="name" value="{html.escape(r["name"])}">'
                  "<button>Delete</button></form></td></tr>")
     recordings = f"<table>{rows}</table>" if rows else ' <span class="muted">none</span>'
     busy = st.phase in ("armed", "recording")
     return PAGE.format(phase=st.phase, message=html.escape(st.message), progress=html.escape(progress),
+                       refresh='<meta http-equiv="refresh" content="5">' if busy else "", saved=saved,
+                       can_record=html.escape(can_record), big_disabled="disabled" if busy or limit <= 0 else "",
+                       default_minutes=min(8.0, limit) if limit > 0 else 8.0,
                        refusals=refusals, free=free, start_floor=s.min_free_start_gb, stop_floor=s.min_free_stop_gb,
                        rate=rate, max_delay=s.max_delay_minutes, max_minutes=s.max_minutes,
                        start_disabled="disabled" if busy else "", cancel_disabled="" if busy else "disabled",
@@ -472,7 +524,9 @@ def make_handler(rec: Recorder):
                 self._send(200, render(rec))
             elif self.path == "/status":
                 st = rec.snapshot()
-                self._send(200, json.dumps({**st.__dict__, "recordings": list_recordings(rec.s)}), "application/json")
+                self._send(200, json.dumps({**st.__dict__, "saved_in": host_path(rec.s, st.folder),
+                                            "max_minutes_now": max_minutes_now(rec.s, rec._free),
+                                            "recordings": list_recordings(rec.s)}), "application/json")
             else:
                 self._send(404, "Not found", "text/plain")
 
@@ -488,7 +542,10 @@ def make_handler(rec: Recorder):
             form = {k: v[0] for k, v in parse_qs(self.rfile.read(length).decode(errors="replace")).items()}
             if self.path == "/start":
                 try:
-                    delay, minutes = float(form.get("delay", "0")), float(form.get("minutes", "0"))
+                    delay = float(form.get("delay", "0"))
+                    asked = form.get("minutes", "0")
+                    # "max": as long as the free space allows right now, up to the limit
+                    minutes = max_minutes_now(rec.s, rec._free) if asked == "max" else float(asked)
                 except ValueError:
                     delay, minutes = -1.0, -1.0
                 reasons = rec.arm(delay, minutes)

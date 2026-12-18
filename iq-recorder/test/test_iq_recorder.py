@@ -244,6 +244,53 @@ def test_a_saved_cpi_is_never_overwritten(node):
     assert st.frames_lost == 1 and st.frames_saved == 1
 
 
+@pytest.mark.parametrize("free_gb,expect", [(19, 15.0), (15, 11.0), (12.0, 7.5), (11.9, 0.0), (40, 15.0)])
+def test_how_long_it_can_record_follows_free_space(tmp_path, free_gb, expect):
+    """Real frame size: 16 MB a second. Always leaves the 5 GB floor, capped at 15 minutes."""
+    n = Node(tmp_path, n_samples=1_000_000)
+    try:
+        n.free = free_gb * GB
+        limit = R.max_minutes_now(n.settings, lambda _p: n.free)
+        assert limit == expect
+        if limit:
+            assert R.preflight(n.settings, limit, lambda _p: n.free) == [], "the offered length must be accepted"
+    finally:
+        n.close()
+
+
+def test_no_cache_means_no_recording_time(node):
+    node.settings.cache_path = node.settings.cache_path + ".missing"
+    assert R.max_minutes_now(node.settings, lambda _p: 20 * GB) == 0.0
+
+
+def test_one_button_records_the_maximum_and_says_where(node):
+    node.write_frames()
+    node.settings.max_minutes = 0.5           # tiny frames: space is never the limit, the cap is
+    node.settings.host_record_dir = "/data/iq-recordings"
+    server = ThreadingHTTPServer(("127.0.0.1", 0), R.make_handler(node.rec))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        page = urllib.request.urlopen(base + "/").read().decode()
+        assert "Start recording</button>" in page and "Will record for 0.5 minutes (the limit)" in page
+        assert 'http-equiv="refresh"' not in page
+        urllib.request.urlopen(urllib.request.Request(base + "/start", data=b"delay=0&minutes=max", method="POST"))
+        time.sleep(0.3)
+        st = json.loads(urllib.request.urlopen(base + "/status").read())
+        assert st["phase"] == "recording" and st["minutes"] == 0.5
+        name = os.path.basename(st["folder"])
+        assert st["saved_in"] == f"/data/iq-recordings/{name}"
+        page = urllib.request.urlopen(base + "/").read().decode()
+        assert f"Saving to:</b> <code>/data/iq-recordings/{name}</code>" in page and 'http-equiv="refresh"' in page
+        node.rec.cancel()
+        node.rec.join(5)
+        page = urllib.request.urlopen(base + "/").read().decode()
+        assert f"Saved in:</b> <code>/data/iq-recordings/{name}</code>" in page
+        assert page.count(f"/data/iq-recordings/{name}") == 2      # status box and the recordings list
+    finally:
+        server.shutdown()
+
+
 def test_delete_only_touches_recordings(node, tmp_path):
     node.write_frames()
     assert node.rec.arm(0, 0.004) == []
@@ -267,7 +314,7 @@ def test_page_and_posts(node):
     base = f"http://127.0.0.1:{server.server_address[1]}"
     try:
         page = urllib.request.urlopen(base + "/").read().decode()
-        assert "Raw signal recorder" in page and "Arm one recording" in page
+        assert "Raw signal recorder" in page and "Arm one recording" in page and "Start recording</button>" in page
         req = urllib.request.Request(base + "/start", data=b"delay=0&minutes=0.005", method="POST",
                                      headers={"Origin": "http://evil.example"})
         with pytest.raises(urllib.error.HTTPError) as e:

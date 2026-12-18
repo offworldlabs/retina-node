@@ -6,7 +6,7 @@ RUN pip install --no-cache-dir pyyaml mergedeep
 # Developer build only: the record-once IQ saver runs from this same image under
 # a second tag (see the iq-recorder service). Its reader needs numpy.
 RUN pip install --no-cache-dir numpy
-COPY iq-recorder/iq_recorder.py iq-recorder/blah2_iq.py tools/drone-dev/cpi_cases.py /opt/iq-recorder/
+COPY iq-recorder/iq_recorder.py iq-recorder/blah2_iq.py tools/drone-dev/cpi_cases.py tools/drone-dev/run_cpi_case.sh /opt/iq-recorder/
 
 # Copy merge script
 COPY config-merger/script/merge_config.py /usr/local/bin/merge_config.py

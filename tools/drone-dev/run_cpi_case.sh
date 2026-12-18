@@ -9,19 +9,26 @@
 # Run it as the node user (docker group). Detections land in
 # /data/iq-recordings/<recording>/replay-<case>/out/*.detection.json.
 #
-# NOT YET RUN ON A NODE. Written from blah2-arm docs/iq-cache.md; the Python it
-# calls is unit-tested, the docker steps are not.
+# Run on a node 18 Dec 2026 (UHF home node, a one-minute recording): cases at
+# 0.5, 0.25, 0.125 and 1.0 s and overlapping 0.5 s all ran to the end, and the
+# 0.5 s case gave the same detections as the live radar for all 120 CPIs.
+# The copy in the image: docker cp iq-recorder:/opt/iq-recorder/run_cpi_case.sh /tmp/
 #
 # Safety: it works only inside the recording's own folder, re-cuts a batch at a
 # time so it never needs a second copy of the recording, deletes each batch and
-# its maps when done, and stops if free space is under 6 GB or an update is in
-# progress. The replay container is memory-capped so that, if anything is
-# killed for memory, it is the replay and not the radar.
+# its maps when done, and stops if free space is under 6 GB, memory available
+# is under 300 MB, or an update is in progress.
+#
+# The --memory flags below do nothing on the Pi nodes: their kernel has no
+# memory cgroup, and docker says so and carries on. The memory check in guard()
+# is what protects the radar, between batches. Replay left about 450 to 500 MB
+# available on a 2 GB node with the cache on.
 set -eu
 
 REC_ROOT="${IQ_RECORD_DIR:-/data/iq-recordings}"
 FLAGS="${RETINA_GUI_DATA_DIR:-/data/retina-gui}"
 MIN_FREE_KB=$((6 * 1024 * 1024))
+MIN_MEM_KB=$((300 * 1024))
 BATCH_MB="${BATCH_MB:-320}"
 REPLAY_MEM="${REPLAY_MEM:-350m}"
 
@@ -42,6 +49,8 @@ guard() {
     fi
     free=$(df -Pk "$REC_ROOT" | awk 'NR==2 {print $4}')
     [ "$free" -ge "$MIN_FREE_KB" ] || { echo "under 6 GB free on the data partition; stopping" >&2; exit 1; }
+    mem=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+    [ "${mem:-0}" -ge "$MIN_MEM_KB" ] || { echo "under 300 MB of memory available; stopping so the radar is not squeezed" >&2; exit 1; }
 }
 
 blah2_img=$(docker inspect -f '{{.Config.Image}}' blah2)
@@ -63,7 +72,7 @@ while [ "$skip" -lt "$total" ]; do
         mkdir -p /rec/replay-$name/out &&
         nice -n 10 /opt/blah2/bin/blah2_replay /rec/replay-$name/config.yml /rec/replay-$name/out /rec/replay-$name/work/*.iq >> /rec/replay-$name/replay.log 2>&1;
         rc=\$?; rm -f /rec/replay-$name/work/*.iq /rec/replay-$name/out/*.map.json; exit \$rc" \
-        || { echo "replay failed at window $skip (exit $?; 137 means it hit the $REPLAY_MEM memory cap). See $dir/replay-$name/replay.log" >&2; exit 1; }
+        || { echo "replay failed at window $skip (exit $?). See $dir/replay-$name/replay.log" >&2; exit 1; }
     skip=$((skip + batch))
     echo "  $((skip < total ? skip : total)) / $total"
 done

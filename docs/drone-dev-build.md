@@ -1,4 +1,8 @@
-# Drone dev build (v0.4.9.0-drone1)
+# Drone dev build (v0.4.9.0-drone2)
+
+drone2 (18 Dec) adds to drone1: a single Start button that records for the
+longest time the free space allows, the saved location shown on the page, and a
+page that refreshes itself while recording. Nothing else changed.
 
 A developer build for the two home test nodes. It is the released retina-node
 v0.4.9.0 plus one thing: the ability to record blah2's raw IQ to the SD card for
@@ -53,10 +57,10 @@ images and Mender's state, so the rule is that a recording must never fill it.
 1. blah2-arm, Actions, "Release", Run workflow on `main`, version `v0.9.0-iqcache1`.
    Publishes the four blah2 images at that tag.
 2. retina-node, Actions, "Release", Run workflow on this branch, version
-   `v0.4.9.0-drone1`. Builds the config-merger image (and its `-iqrec` tag) and
+   `v0.4.9.0-drone2`. Builds the config-merger image (and its `-iqrec` tag) and
    the Mender artifact. A manual run does **not** upload to Mender or make a
    GitHub release; the artifact is attached to the run.
-3. Download `retina-node-v0.4.9.0-drone1.mender` from the run, upload it to
+3. Download `retina-node-v0.4.9.0-drone2.mender` from the run, upload it to
    hosted Mender, and create a deployment to the two home test nodes only,
    by device. Never "all devices".
 
@@ -66,8 +70,11 @@ is changed, change both places.
 ## Using it
 
 Open `http://<node>:8091/` on the home network (it is not on the retnode.com
-tunnel). Set "start in N minutes, record for M minutes" and arm it. For a flight
-away from the house, set the delay to cover the drive. `GET /status` returns
+tunnel). **Start recording** records for as long as the free space allows, up to
+15 minutes, and the page says how long that is before you press it. It stops by
+itself and then shows where the recording was saved. "Start later, or choose the
+length" arms a delayed recording; for a flight away from the house, set the
+delay to cover the drive. `GET /status` returns
 the same information as JSON.
 
 A recording is a folder `rec-<UTC time>` holding one `<timestamp ms>.iq` per CPI
@@ -109,8 +116,16 @@ ignored an attempt to lower the floors, and stopped at 5 GB; it carried on
 across a blah2 restart and stopped when an update began. Results are in the
 validation workbook in the handoff folder.
 
-Not tested, because it needs the built images and a node: the images building in
-CI, the artifact installing, blah2 `main` running under this compose file, the
-recorder against a real cache, `blah2_replay` at CPIs other than 0.5 s, and
-memory headroom on a 2 GB node with the cache on. First install should be on one
-node, watched, with the other left on the release.
+On the two home nodes, 18 Dec 2026, with drone1 installed by `mender-update
+install`: all services up with no restarts; 270 to 300 ms per CPI and 530 to
+590 MB of memory available with the cache on; root partition, spare OS slot and
+`/boot` unchanged; a one-minute recording on each node saved 120 of 120 CPIs
+with none lost; on the UHF node the 0.5 s replay matched the live radar's
+detections for all 120 CPIs (509 detections), and replays at 0.25, 0.125 and
+1.0 s and overlapping 0.5 s ran to the end with the radar unaffected.
+
+Found on the nodes: docker memory limits are not enforced there (no memory
+cgroup in the kernel), so the replay runner checks available memory itself.
+
+Still not tested: a real update starting during a recording, a reboot with the
+build installed, and going back to the normal release.

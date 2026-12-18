@@ -30,7 +30,7 @@ services:
 
   config-merger:
     restart: "no"  # Run once and exit
-    image: ghcr.io/offworldlabs/retina-config-merger:${CONFIG_MERGER_V:-v0.4.9.0-drone1}
+    image: ghcr.io/offworldlabs/retina-config-merger:${CONFIG_MERGER_V:-v0.4.9.0-drone2}
     volumes:
       - ${CONFIG_DIR:-/data/retina-node/config}:/data/retina-node/config
       - ${MENDER_COMPOSE_DIR:-/data/mender-docker-compose}:/data/mender-docker-compose
@@ -180,7 +180,7 @@ services:
   # and a second tag of an existing package needs no new registry permissions.
   iq-recorder:
     restart: unless-stopped
-    image: ghcr.io/offworldlabs/retina-config-merger:${IQ_RECORDER_V:-v0.4.9.0-drone1-iqrec}
+    image: ghcr.io/offworldlabs/retina-config-merger:${IQ_RECORDER_V:-v0.4.9.0-drone2-iqrec}
     command: python3 /opt/iq-recorder/iq_recorder.py
     working_dir: /opt/iq-recorder
     ports:
@@ -193,6 +193,8 @@ services:
       - ${RETINA_GUI_DATA_DIR:-/data/retina-gui}:/flags:ro
     environment:
       - RECORD_DIR=/recordings
+      # The same folder as it is named on the node, so the page can say where a recording is.
+      - HOST_RECORD_DIR=${IQ_RECORD_DIR:-/data/iq-recordings}
       - FLAGS_DIR=/flags
       # Floors on the data partition. The code refuses anything lower than
       # 5 GB to stop and stop + 2 GB to start, whatever is set here.
@@ -206,6 +208,8 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # Not enforced on the Pi nodes (their kernel has no memory cgroup); kept for
+    # hosts that do. The service holds a few tens of MB.
     mem_limit: 160m
     cpus: 1.0
     container_name: iq-recorder
