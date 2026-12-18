@@ -30,13 +30,14 @@ if [ "$1" = compose ]; then cat "$dir/images"; else for ref; do :; done; cat "$d
 
 class TestDesktopCompose(unittest.TestCase):
 
-    def render(self, *files):
+    def render(self, *files, **extra_env):
         self.assertIsNotNone(shutil.which('docker'), 'docker CLI not found on PATH; it renders the compose files')
         # COMPOSE_DISABLE_ENV_FILE keeps a local .env in the repo out of the render.
         env = {'PATH': os.environ['PATH'], 'HOME': os.environ['HOME'],
                'DOCKER_HOST': 'unix:///nonexistent', 'COMPOSE_DISABLE_ENV_FILE': '1'}
         with open(os.path.join(REPO, 'desktop.env.example')) as f:
             env.update(line.rstrip('\n').split('=', 1) for line in f if '=' in line and not line.startswith('#'))
+        env.update(extra_env)
         args = [arg for name in files for arg in ('-f', name)]
         result = subprocess.run(['docker', 'compose', *args, '--profile', 'spectrum', 'config', '--format', 'json'],
                                 cwd=REPO, env=env, capture_output=True, text=True)
@@ -81,6 +82,17 @@ class TestDesktopCompose(unittest.TestCase):
         self.assertEqual(services['blah2_api']['environment']['BLAH2_API_HOST'], '127.0.0.1')
         self.assertEqual(services['blah2_api']['environment']['BLAH2_INGEST_HOST'], '127.0.0.1')
         self.assertEqual(services['retina-spectrum']['environment']['RETINA_SPECTRUM_HOST'], '127.0.0.1')
+
+    def test_desktop_override_passes_the_capture_source_to_blah2_and_sdrplay_api(self):
+        pi = self.render('docker-compose.yml')
+        files = ('docker-compose.yml', 'docker-compose.desktop.yml')
+        network = self.render(*files, BLAH2_CAPTURE_TYPE='Network')
+        unset = self.render(*files)
+
+        self.assertNotIn('BLAH2_CAPTURE_TYPE', pi['blah2']['environment'])
+        for name in ('blah2', 'sdrplay-api'):
+            self.assertEqual(network[name]['environment']['BLAH2_CAPTURE_TYPE'], 'Network', name)
+            self.assertEqual(unset[name]['environment']['BLAH2_CAPTURE_TYPE'], '', name)
 
 
 class TestDesktopImageCheck(unittest.TestCase):

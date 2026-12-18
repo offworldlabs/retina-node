@@ -99,6 +99,7 @@ The compose file uses host networking for most services, so their ports are fixe
 | retina-spectrum | 3020 | 3020 | fixed, only with the `spectrum` profile |
 | blah2, blah2-api | 3000, 3001, 3002, 4000-4003 | same | fixed |
 | retina-tracker | 30100, 30101 (loopback only) | same | fixed |
+| radio bridge | not used | 30120 (Mac loopback, macOS only) | `BLAH2_CAPTURE_PORT` |
 
 Port 49152 stays because the radar controller card in retina-gui links to it. Port 8078 stays because blah2 reads ADS-B truth from `localhost:8078` (`truth.adsb.tar1090` in `config/default.yml`). The blah2 host port moved off 8080, which is a common development server port, and nothing links to it. If another program already uses one of these ports, the matching container cannot start.
 
@@ -131,6 +132,18 @@ macOS and Windows run Docker inside Docker Desktop's VM. What the stack needs fr
 The blah2 image and the retina-spectrum image carry the SDRplay API 3.15.2 library and service, taken from blah2-arm's vendored `lib/sdrplay-3.15.2`. The `sdrplay-api` container runs that service. The desktop app ships none of it, and nothing from SDRplay is installed on the host.
 
 A host that already runs SDRplay's own service (the [STANDALONE.md](STANDALONE.md) setup) should stop it before the desktop stack starts, since the container runs its own.
+
+## Radio on macOS
+
+Docker Desktop's VM cannot see the RSPduo, so on a Mac the radio is read on the host and blah2 gets its samples over TCP.
+
+- Install the SDRplay API from SDRplay's page, <https://www.sdrplay.com/api/>. You accept SDRplay's licence there. The desktop app does not install it.
+- The app runs `retina-sdr-bridge` on the Mac. It listens on `127.0.0.1:30120` and streams the RSPduo samples.
+- The app writes `BLAH2_CAPTURE_TYPE=Network` to `desktop.env`. blah2 then uses its Network capture source and connects to `BLAH2_CAPTURE_HOST` and `BLAH2_CAPTURE_PORT`, which default to `127.0.0.1` and `30120`. With host networking on Docker Desktop that is the Mac's loopback.
+- `sdrplay-api` logs one line and idles, since the SDRplay API service you installed runs on the Mac for the bridge, not in the container.
+- The `spectrum` profile needs the RSPduo on USB inside the VM, so it is not available on macOS.
+
+Linux does not set `BLAH2_CAPTURE_TYPE`, so nothing changes there: `sdrplay-api` and blah2 use the USB device directly.
 
 ## USB
 
