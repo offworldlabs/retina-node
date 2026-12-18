@@ -86,13 +86,15 @@ class TestDesktopCompose(unittest.TestCase):
     def test_desktop_override_passes_the_capture_source_to_blah2_and_sdrplay_api(self):
         pi = self.render('docker-compose.yml')
         files = ('docker-compose.yml', 'docker-compose.desktop.yml')
-        network = self.render(*files, BLAH2_CAPTURE_TYPE='Network')
+        network = self.render(*files, BLAH2_CAPTURE_TYPE='Network', BLAH2_CAPTURE_LISTEN='true')
         unset = self.render(*files)
 
         self.assertNotIn('BLAH2_CAPTURE_TYPE', pi['blah2']['environment'])
         for name in ('blah2', 'sdrplay-api'):
             self.assertEqual(network[name]['environment']['BLAH2_CAPTURE_TYPE'], 'Network', name)
             self.assertEqual(unset[name]['environment']['BLAH2_CAPTURE_TYPE'], '', name)
+        self.assertEqual(network['blah2']['environment']['BLAH2_CAPTURE_LISTEN'], 'true')
+        self.assertEqual(unset['blah2']['environment']['BLAH2_CAPTURE_LISTEN'], '')
 
 
 class TestDesktopImageCheck(unittest.TestCase):

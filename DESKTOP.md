@@ -99,7 +99,7 @@ The compose file uses host networking for most services, so their ports are fixe
 | retina-spectrum | 3020 | 3020 | fixed, only with the `spectrum` profile |
 | blah2, blah2-api | 3000, 3001, 3002, 4000-4003 | same | fixed |
 | retina-tracker | 30100, 30101 (loopback only) | same | fixed |
-| radio bridge | not used | 30120 (Mac loopback, macOS only) | `BLAH2_CAPTURE_PORT` |
+| radio bridge | not used | 30120 (macOS and Windows only: the Mac or Windows loopback, or the WSL switch address with Docker Engine in WSL 2) | `BLAH2_CAPTURE_PORT` |
 
 Port 49152 stays because the radar controller card in retina-gui links to it. Port 8078 stays because blah2 reads ADS-B truth from `localhost:8078` (`truth.adsb.tar1090` in `config/default.yml`). The blah2 host port moved off 8080, which is a common development server port, and nothing links to it. If another program already uses one of these ports, the matching container cannot start.
 
@@ -124,7 +124,7 @@ macOS and Windows run Docker inside Docker Desktop's VM. What the stack needs fr
 
 - Docker Desktop 4.34 or later. Host networking is supported from 4.34 ([host network driver](https://docs.docker.com/engine/network/drivers/host/): "Host networking is supported on Docker Desktop version 4.34 and later"), and 4.27.2 is the first release that bundles Compose 2.24.5 ([release notes](https://docs.docker.com/desktop/release-notes/)). Version 4.34 requires signing in to Docker to use host networking; the 4.35.0 notes say "The host networking feature no longer requires users to be signed-in in order to use it."
 - Host networking turned on: Settings > Resources > Network > Enable host networking, then Apply and restart. It does not work with Enhanced Container Isolation, and only Linux containers are supported.
-- The data root under a shared directory. On macOS `/Users` is shared by default, so the default `~/.retina-node` works. A root elsewhere has to be added under Resources > File sharing, or Docker reports "Mounts denied". The Docker Desktop settings page lists file sharing for the Hyper-V backend on Windows and does not describe it for WSL 2, so the Windows form of the data root is not covered here.
+- The data root under a shared directory. On macOS `/Users` is shared by default, so the default `~/.retina-node` works. A root elsewhere has to be added under Resources > File sharing, or Docker reports "Mounts denied". On Windows the app writes the data root in the form the VM sees, see [Windows](#windows).
 - The Docker socket. retina-gui mounts `/var/run/docker.sock`, which Docker Desktop provides inside its VM, and runs compose through it. It also mounts the data root at the same path as on the host, because the Docker daemon reads every bind mount source in the compose files as a host path.
 
 ## SDRplay API
@@ -143,6 +143,28 @@ Docker Desktop's VM cannot see the RSPduo, so on a Mac the radio is read on the 
 - `sdrplay-api` logs one line and idles, since the SDRplay API service you installed runs on the Mac for the bridge, not in the container.
 - The `spectrum` profile needs the RSPduo on USB inside the VM, so it is not available on macOS.
 
+## Windows
+
+Windows x64 runs the same stack on either of two engines. The app uses Docker Desktop when it is installed and set up, and Docker Engine inside WSL 2 otherwise. The radio works as on a Mac: the app runs `retina-sdr-bridge` on Windows and blah2 reads the samples over TCP.
+
+| | Docker Desktop | Docker Engine in WSL 2 |
+|---|---|---|
+| Data root in `desktop.env` | `/run/desktop/mnt/host/c/Users/you/.retina-node`, the same folder as `C:\Users\you\.retina-node` seen from the VM | `/home/you/.retina-node`, in the home of the distro's default user (`/root/.retina-node` if that user is root) |
+| Where the files are | on the Windows drive | in the distro's Linux file system, `\\wsl.localhost\<distro>\home\you\.retina-node` from Windows |
+| How compose runs | through Docker Desktop | as root through `wsl.exe`, inside the distro |
+| Who listens for the radio stream | blah2, on `127.0.0.1:30120`; the bridge connects to it | the bridge, on the Windows address on the WSL switch, which is the distro's default gateway; on `127.0.0.1:30120` with mirrored networking. blah2 connects to it |
+| `BLAH2_CAPTURE_HOST` | `127.0.0.1`: with host networking on, the containers share the PC's loopback | the same address the bridge listens on, written again at every start |
+| `BLAH2_CAPTURE_LISTEN` | `true` | `false` |
+
+- Every path key in `desktop.env` is a path the engine sees, never a `C:\` path. `DEVICE_TYPE` is `desktop-windows-amd64` and `BLAH2_CAPTURE_TYPE` is `Network`. The root must not contain spaces.
+- The distro must be a WSL 2 distro with Docker Engine and the Compose plugin (2.24.4 or later) in it, and systemd on (`[boot] systemd=true` in `/etc/wsl.conf`) or the `docker` init script. Docker Desktop's own `docker-desktop` distros do not count. The app keeps one `wsl.exe` session open while it runs the node, since WSL ends an idle distro. So the engine runs while the app runs: an app update keeps it running, and after a restart the app starts it again when it opens at sign-in. Quitting the app stops the node within half a minute.
+- With Docker Desktop the node does not depend on the app, only its radio does. After a restart, the app starts Docker Desktop when it opens at sign-in, Docker brings the containers back, and the app starts the bridge once they run.
+- On Docker Desktop blah2 listens because the other way round is too slow. The radio is 16 MB/s, and a connection that a container opens to Windows costs so much CPU that a 2-core PC lost about half of it. When the bridge connects to the container, nothing is lost.
+- Install the SDRplay API on Windows from SDRplay's page, <https://www.sdrplay.com/api/>, as on a Mac.
+- Containers in the distro cannot reach `127.0.0.1` on Windows under NAT networking, so the bridge listens on the WSL switch address. Windows Firewall can block inbound connections on that address, and then blah2 never reaches the bridge. The app shows "Allow access". When you click it, Windows asks once for administrator rights and the app adds one inbound rule called "RETINA Node radio bridge": TCP port 30120 only, from the local subnet only. The app never adds it by itself, and the node does not start while access is blocked. Mirrored networking and Docker Desktop need no rule.
+- The app never installs WSL, a distro, Docker Engine, Docker Desktop or the SDRplay API. To set up the WSL engine, run `wsl --install -d Ubuntu`, then install Docker Engine as in [Docker's Ubuntu guide](https://docs.docker.com/engine/install/ubuntu/).
+- The `spectrum` profile needs the RSPduo on USB inside the engine, so it is not available on Windows.
+
 ## Radio on Linux
 
 Docker Engine on Linux reaches the RSPduo directly: there is no bridge, and nothing from SDRplay is installed on the host.
@@ -156,7 +178,7 @@ Docker Engine on Linux reaches the RSPduo directly: there is no bridge, and noth
 
 ## USB
 
-Getting the RSPduo into Docker Desktop's VM on Windows is not done yet, and a Mac reads it through the bridge. Until the Windows VM can see it, `sdrplay-api` and blah2 log `no RSPduo found on USB (vendor 1df7), waiting` and keep waiting, and the rest of the stack runs.
+A Mac and Windows read the RSPduo through the bridge on the host. Where an engine's VM cannot see it, `sdrplay-api` and blah2 log `no RSPduo found on USB (vendor 1df7), waiting` and keep waiting, and the rest of the stack runs.
 
 On Linux with Docker Engine, `sdrplay-api` and blah2 get the same USB, `/dev/shm` and pid mounts as on a Pi. This is not yet proven with an RSPduo.
 
@@ -171,6 +193,7 @@ Before tagging a retina-node release that carries the desktop assets:
 - Make the GHCR package `retina-gui` public after its first push. The gate reads images anonymously, so a private package fails it.
 - Run the retina-gui image build (workflow dispatch) before the first retina-node tag that carries desktop assets, so the `RETINA_GUI_V` image exists.
 - Point `BLAH2_V` and `SPECTRUM_V` at the first tags that carry the SDRplay files in blah2 and the listen-address settings (`BLAH2_API_HOST`, `RETINA_SPECTRUM_HOST`). Older tags ignore those settings and listen on every interface.
+- The `BLAH2_V` tag must also know `BLAH2_CAPTURE_LISTEN`. With an older one on Docker Desktop for Windows, blah2 and the radio bridge both try to connect and the radio stays silent.
 - The desktop assets appear only once every image lists linux/amd64 and linux/arm64. `scripts/check_desktop_images.sh` checks this. To run it before tagging:
 
 ```bash
