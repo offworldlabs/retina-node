@@ -54,14 +54,19 @@ class TestDesktopCompose(unittest.TestCase):
             self.assertEqual(services[name]['volumes'], [v for v in pi[name]['volumes'] if v['target'] != SDRPLAY_LIB], name)
         self.assertIn('sdrplay-api', services['blah2']['depends_on'])
         self.assertEqual(services['sdrplay-api']['image'], services['blah2']['image'])
-        tag = services['config-merger']['image'].rsplit(':', 1)[1]
-        for name in ('node-identity', 'mender-auth'):
-            self.assertEqual(services[name]['image'].rsplit(':', 1)[1], tag, name)
+        self.assertEqual(services['node-identity']['image'], services['config-merger']['image'])
         gui = services['retina-gui']
         self.assertEqual(gui['environment']['RETINA_PLATFORM'], 'desktop')
         self.assertIn(('bind', '/Users/you/.retina-node', '/Users/you/.retina-node'),
                       [(v['type'], v['source'], v['target']) for v in gui['volumes']])
 
+    def test_desktop_override_mounts_nothing_from_owl_os_mender(self):
+        pi = self.render('docker-compose.yml')['retina-telemetry']['volumes']
+        services = self.render('docker-compose.yml', 'docker-compose.desktop.yml')
+
+        for name, service in services.items():
+            self.assertNotIn('/etc/mender', [v['source'] for v in service.get('volumes', [])], name)
+        self.assertEqual(services['retina-telemetry']['volumes'], [v for v in pi if v['source'] != '/etc/mender'])
 
     def test_desktop_override_listens_on_loopback_only(self):
         services = self.render('docker-compose.yml', 'docker-compose.desktop.yml')
@@ -76,7 +81,6 @@ class TestDesktopCompose(unittest.TestCase):
         self.assertEqual(services['blah2_api']['environment']['BLAH2_API_HOST'], '127.0.0.1')
         self.assertEqual(services['blah2_api']['environment']['BLAH2_INGEST_HOST'], '127.0.0.1')
         self.assertEqual(services['retina-spectrum']['environment']['RETINA_SPECTRUM_HOST'], '127.0.0.1')
-        self.assertNotIn('network_mode', services['mender-auth'])
 
 
 class TestDesktopImageCheck(unittest.TestCase):

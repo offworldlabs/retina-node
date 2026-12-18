@@ -17,9 +17,8 @@
 # Releases: the image tags here follow the rules in docker-compose.yml.
 # - RETINA_GUI_V is the retina-gui release this node ships with. Bump it with
 #   the seven in docker-compose.yml.
-# - MENDER_AUTH_V follows CONFIG_MERGER_V's rule: mender-auth is built from this
-#   repo too, so it is always the retina-node version being tagged and always
-#   equal to CONFIG_MERGER_V.
+# - CONFIG_MERGER_V keeps the same default as in docker-compose.yml, because
+#   node-identity runs the config-merger image.
 # - BLAH2_V keeps the same default as in docker-compose.yml, because
 #   sdrplay-api runs the blah2 image.
 #
@@ -48,33 +47,17 @@ services:
     container_name: sdrplay-api
 
   # Creates node_id and device_type under MENDER_DATA_DIR if they are missing,
-  # then exits. config-merger, retina-telemetry and mender-auth read them.
+  # then exits. config-merger and retina-telemetry read them, from the path
+  # owl-os keeps them at on a Pi. A desktop node runs no Mender.
   node-identity:
     restart: "no"  # Run once and exit
-    image: ghcr.io/offworldlabs/retina-mender-auth:${MENDER_AUTH_V:-v0.4.9.0}
+    image: ghcr.io/offworldlabs/retina-config-merger:${CONFIG_MERGER_V:-v0.4.9.0}
     environment:
       - DEVICE_TYPE=${DEVICE_TYPE:?load desktop.env into the environment}
     volumes:
       - ${MENDER_DATA_DIR:?load desktop.env into the environment}:/data/mender
     command: retina-node-identity
     container_name: node-identity
-
-  # Mender authentication only. Idles unless MENDER_SERVER_URL and
-  # MENDER_TENANT_TOKEN are both set. Nothing outside its container talks to it,
-  # so it needs no host networking.
-  mender-auth:
-    restart: always
-    image: ghcr.io/offworldlabs/retina-mender-auth:${MENDER_AUTH_V:-v0.4.9.0}
-    depends_on:
-      node-identity:
-        condition: service_completed_successfully
-    environment:
-      - DEVICE_TYPE=${DEVICE_TYPE:?load desktop.env into the environment}
-      - MENDER_SERVER_URL=${MENDER_SERVER_URL:-}
-      - MENDER_TENANT_TOKEN=${MENDER_TENANT_TOKEN:-}
-    volumes:
-      - ${MENDER_DATA_DIR:?load desktop.env into the environment}:/data/mender
-    container_name: mender-auth
 
   retina-gui:
     restart: always
@@ -175,5 +158,13 @@ services:
     depends_on:
       node-identity:
         condition: service_completed_successfully
+    # The Pi list without anything from /etc/mender: only owl-os has that
+    # directory. Docker Desktop on macOS refuses to mount it, and Docker on
+    # Linux would create it.
+    volumes: !override
+      - ${MENDER_DATA_DIR:-/data/mender}:/data/mender:ro
+      - ${CONFIG_DIR:-/data/retina-node/config}:/data/retina-node/config:ro
+      - ${GUI_DATA_DIR:-/data/retina-gui}:/data/retina-gui:ro
+      - ${TELEMETRY_DATA_DIR:-/data/retina-telemetry}:/data/retina-telemetry
     environment:
       - RETINA_API_URL=${RETINA_API_URL:-https://api.retina.fm/v1}

@@ -17,7 +17,7 @@ Everything lives under one directory, `<root>`. The default is `~/.retina-node`.
     config/                  user.yml and the merged config.yml
     blah2/save, blah2/test   blah2 captures
     retina-tracker/output    tracker output
-  mender/                    node_id, device_type, Mender device key
+  mender/                    node_id, device_type
   retina-gui/                GUI state
   retina-telemetry/          telemetry token and status
   mender-docker-compose/
@@ -43,7 +43,7 @@ It is not copied into `manifests/.env`. config-merger rewrites that file on ever
 
 `DEVICE_TYPE` must match `desktop-(macos|linux|windows)-(arm64|amd64)`.
 
-`MENDER_SERVER_URL` and `MENDER_TENANT_TOKEN` are empty by default. With either one empty, the node stays unregistered with Mender and mender-auth idles.
+A desktop node does not run Mender. The `mender` directory has that name because the stack reads `node_id` and `device_type` from the same place on a Pi. The `node-identity` service creates both files on the first run and never changes an existing `node_id`.
 
 ## Run it by hand on Linux
 
@@ -115,7 +115,7 @@ Every port listens on 127.0.0.1 only, so only this computer can open them. Other
 | adsb2dd `NODE_OPTIONS` | `--dns-result-order=ipv4first` |
 | retina-spectrum `RETINA_SPECTRUM_HOST` | `127.0.0.1` |
 
-The blah2-api listens on loopback only, not on `172.17.0.1`: on native Linux that docker0 gateway is an address of the host that the network can route to. So blah2 host's `/api` proxy is not served on desktop; use port 3000 instead. adsb2dd gets `--dns-result-order=ipv4first` because Node 18 resolves `localhost` to `::1` first, which tar1090 does not listen on. mender-auth does not use host networking.
+The blah2-api listens on loopback only, not on `172.17.0.1`: on native Linux that docker0 gateway is an address of the host that the network can route to. So blah2 host's `/api` proxy is not served on desktop; use port 3000 instead. adsb2dd gets `--dns-result-order=ipv4first` because Node 18 resolves `localhost` to `::1` first, which tar1090 does not listen on.
 
 ## Docker Desktop
 
@@ -146,7 +146,7 @@ A node updates to a newer release with the same three assets from that release t
 
 Before tagging a retina-node release that carries the desktop assets:
 
-- Make the GHCR packages `retina-gui` and `retina-mender-auth` public after their first push. The gate reads images anonymously, so a private package fails it.
+- Make the GHCR package `retina-gui` public after its first push. The gate reads images anonymously, so a private package fails it.
 - Run the retina-gui image build (workflow dispatch) before the first retina-node tag that carries desktop assets, so the `RETINA_GUI_V` image exists.
 - Point `BLAH2_V` and `SPECTRUM_V` at the first tags that carry the SDRplay files in blah2 and the listen-address settings (`BLAH2_API_HOST`, `RETINA_SPECTRUM_HOST`). Older tags ignore those settings and listen on every interface.
 - The desktop assets appear only once every image lists linux/amd64 and linux/arm64. `scripts/check_desktop_images.sh` checks this. To run it before tagging:
