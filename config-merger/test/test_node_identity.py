@@ -1,7 +1,6 @@
 """
-Tests for retina-node-identity, the desktop node's identity and Mender
-identity script. Each test runs the real script under /bin/sh against a
-temporary identity dir.
+Tests for retina-node-identity, the desktop node's identity script. Each test
+runs the real script under /bin/sh against a temporary identity dir.
 """
 
 import os
@@ -9,7 +8,7 @@ import re
 import stat
 import subprocess
 
-SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'retina-node-identity')
+SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'script', 'retina-node-identity')
 
 
 def run_identity(identity_dir, device_type='desktop-linux-arm64'):
