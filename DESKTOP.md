@@ -193,6 +193,7 @@ Before tagging a retina-node release that carries the desktop assets:
 - Make the GHCR package `retina-gui` public after its first push. The gate reads images anonymously, so a private package fails it.
 - Run the retina-gui image build (workflow dispatch) before the first retina-node tag that carries desktop assets, so the `RETINA_GUI_V` image exists.
 - Point `BLAH2_V` and `SPECTRUM_V` at the first tags that carry the SDRplay files in blah2 and the listen-address settings (`BLAH2_API_HOST`, `RETINA_SPECTRUM_HOST`). Older tags ignore those settings and listen on every interface.
+- The `BLAH2_V` tag must also know `BLAH2_CAPTURE_LISTEN`. With an older one on Docker Desktop for Windows, blah2 and the radio bridge both try to connect and the radio stays silent.
 - The desktop assets appear only once every image lists linux/amd64 and linux/arm64. `scripts/check_desktop_images.sh` checks this. To run it before tagging:
 
 ```bash
