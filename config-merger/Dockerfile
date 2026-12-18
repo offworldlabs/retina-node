@@ -7,6 +7,9 @@ RUN pip install --no-cache-dir pyyaml mergedeep
 COPY config-merger/script/merge_config.py /usr/local/bin/merge_config.py
 RUN chmod +x /usr/local/bin/merge_config.py
 
+# Run by the desktop stack's node-identity service; unused on a Pi
+COPY --chmod=0755 config-merger/script/retina-node-identity /usr/local/bin/retina-node-identity
+
 # Create config directories
 RUN mkdir -p /config/defaults
 

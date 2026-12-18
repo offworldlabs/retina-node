@@ -18,13 +18,6 @@ jobs:
       tag: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
       publish: "true"
 
-  build-mender-auth:
-    name: Build mender-auth image
-    uses: ./.github/workflows/build-mender-auth.yml
-    with:
-      tag: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
-      publish: "true"
-
   build-artifact:
     name: Build Mender artifact
     needs: build-config-merger
@@ -110,7 +103,7 @@ jobs:
   # the Pi release.
   desktop-assets:
     name: Build desktop release files
-    needs: [build-artifact, build-mender-auth]
+    needs: build-artifact
     runs-on: ubuntu-latest
 
     steps:
@@ -139,7 +132,7 @@ jobs:
           # shellcheck disable=SC2016
           sed -e 's/\${BLAH2_V:-\([^}]*\)}/\1/g' \
               -e 's/\${RETINA_GUI_V:-\([^}]*\)}/\1/g' \
-              -e 's/\${MENDER_AUTH_V:-\([^}]*\)}/\1/g' \
+              -e 's/\${CONFIG_MERGER_V:-\([^}]*\)}/\1/g' \
               docker-compose.desktop.yml > "${DESKTOP_COMPOSE}"
           if unresolved=$(grep -nE '^\s+image:.*\$\{' "${DESKTOP_COMPOSE}"); then
             echo "Error: unresolved image tag variables in the desktop compose file:" >&2
