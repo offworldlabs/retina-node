@@ -1,10 +1,10 @@
 #!/bin/sh
-# Device identity of a desktop RETINA node, and its Mender identity script.
+# Device identity of a desktop RETINA node. On a Pi these two files come from
+# owl-os.
 #
 # Makes sure the identity dir holds node_id ("ret" + 8 random lowercase hex
-# digits, created once and never rewritten) and device_type (Mender's
-# "device_type=<type>" format, from DEVICE_TYPE), then prints the identity
-# lines Mender sends with every auth request:
+# digits, created once and never rewritten) and device_type (a
+# "device_type=<type>" line, from DEVICE_TYPE), then prints both:
 #
 #   node_id=<id>
 #   device_type=<type>
