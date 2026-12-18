@@ -131,7 +131,7 @@ macOS and Windows run Docker inside Docker Desktop's VM. What the stack needs fr
 
 The blah2 image and the retina-spectrum image carry the SDRplay API 3.15.2 library and service, taken from blah2-arm's vendored `lib/sdrplay-3.15.2`. The `sdrplay-api` container runs that service. The desktop app ships none of it, and nothing from SDRplay is installed on the host.
 
-A host that already runs SDRplay's own service (the [STANDALONE.md](STANDALONE.md) setup) should stop it before the desktop stack starts, since the container runs its own.
+A host that already runs SDRplay's own service (the [STANDALONE.md](STANDALONE.md) setup) should stop it before the desktop stack starts, since the container runs its own. See [Radio on Linux](#radio-on-linux).
 
 ## Radio on macOS
 
@@ -143,13 +143,22 @@ Docker Desktop's VM cannot see the RSPduo, so on a Mac the radio is read on the 
 - `sdrplay-api` logs one line and idles, since the SDRplay API service you installed runs on the Mac for the bridge, not in the container.
 - The `spectrum` profile needs the RSPduo on USB inside the VM, so it is not available on macOS.
 
-Linux does not set `BLAH2_CAPTURE_TYPE`, so nothing changes there: `sdrplay-api` and blah2 use the USB device directly.
+## Radio on Linux
+
+Docker Engine on Linux reaches the RSPduo directly: there is no bridge, and nothing from SDRplay is installed on the host.
+
+- Use Docker Engine, not Docker Desktop for Linux. Desktop runs the containers in a VM, which cannot see the RSPduo's USB device. `docker info --format '{{.OperatingSystem}}'` prints `Docker Desktop` under it.
+- The user must be in the `docker` group (`sudo usermod -aG docker "$USER"`, then log in again), because the app and `docker compose` run as that user and talk to `/var/run/docker.sock`.
+- No SDRplay API and no udev rule on the host. `sdrplay-api` and blah2 are privileged and bind `/dev/bus/usb`, the whole directory, so they open the RSPduo as root. The service runs from the blah2 image.
+- A host-installed SDRplay API service competes with the container for the device, `/dev/shm` and the pid namespace. SDRplay's Linux installer registers it as the systemd unit `sdrplay`, or as the init script `/etc/init.d/sdrplayService` where `/etc/systemd/system` does not exist. Before the stack starts, stop it and keep it from starting at boot: `sudo systemctl disable --now sdrplay` for the unit, `sudo service sdrplayService stop && sudo update-rc.d sdrplayService disable` for the init script. The app warns while either one is set to start at boot and shows the command.
+- The app writes `BLAH2_CAPTURE_TYPE=RspDuo` and `DEVICE_TYPE=desktop-linux-amd64` (on x86_64) to `desktop.env`, and no `BLAH2_CAPTURE_HOST` or `BLAH2_CAPTURE_PORT`. Run by hand, leave `BLAH2_CAPTURE_TYPE` unset or empty: blah2 then uses the capture type in `config.yml`, `RspDuo` by default.
+- Until an RSPduo is on USB, `sdrplay-api` and blah2 log `no RSPduo found on USB (vendor 1df7), waiting` and the rest of the stack runs.
 
 ## USB
 
-Getting the RSPduo into Docker Desktop's VM on macOS and Windows is not done yet. Until it is, `sdrplay-api` and blah2 log `no RSPduo found on USB (vendor 1df7), waiting` and keep waiting, and the rest of the stack runs.
+Getting the RSPduo into Docker Desktop's VM on Windows is not done yet, and a Mac reads it through the bridge. Until the Windows VM can see it, `sdrplay-api` and blah2 log `no RSPduo found on USB (vendor 1df7), waiting` and keep waiting, and the rest of the stack runs.
 
-On Linux with Docker Engine, `sdrplay-api` and blah2 get the same USB, `/dev/shm` and pid mounts as on a Pi. This is not yet proven on hardware.
+On Linux with Docker Engine, `sdrplay-api` and blah2 get the same USB, `/dev/shm` and pid mounts as on a Pi. This is not yet proven with an RSPduo.
 
 ## Updates
 

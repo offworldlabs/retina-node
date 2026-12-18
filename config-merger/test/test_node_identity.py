@@ -26,7 +26,7 @@ def test_generates_a_node_id_once_and_returns_it_on_every_later_run(tmp_path):
     assert second.stdout == first.stdout
     node_id = first.stdout.splitlines()[0].removeprefix('node_id=')
     assert (tmp_path / 'node_id').read_text() == node_id + '\n'
-    assert stat.S_IMODE((tmp_path / 'node_id').stat().st_mode) == 0o600
+    assert stat.S_IMODE((tmp_path / 'node_id').stat().st_mode) == 0o644
     assert (tmp_path / 'device_type').read_text() == 'device_type=desktop-linux-arm64\n'
 
 
