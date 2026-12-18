@@ -315,6 +315,7 @@ def test_page_and_posts(node):
     try:
         page = urllib.request.urlopen(base + "/").read().decode()
         assert "Raw signal recorder" in page and "Arm one recording" in page and "Start recording</button>" in page
+        assert "Or start later" in page and "<details" not in page  # the delayed start is always in view
         req = urllib.request.Request(base + "/start", data=b"delay=0&minutes=0.005", method="POST",
                                      headers={"Origin": "http://evil.example"})
         with pytest.raises(urllib.error.HTTPError) as e:
@@ -328,5 +329,80 @@ def test_page_and_posts(node):
         with pytest.raises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(base + "/")
         assert e.value.code == 404
+    finally:
+        server.shutdown()
+
+
+def test_download_is_the_whole_recording_as_one_tar(node, tmp_path):
+    import io
+    import tarfile
+    node.write_frames()
+    assert node.rec.arm(0, 0.004) == []
+    node.rec.join(5)
+    folder = node.rec.snapshot().folder
+    name = os.path.basename(folder)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), R.make_handler(node.rec))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        assert f'href="download?name={name}"' in urllib.request.urlopen(base + "/").read().decode()
+        resp = urllib.request.urlopen(f"{base}/download?name={name}")
+        data = resp.read()
+        # the promised length is exact, so a cut-off download is noticed
+        assert int(resp.headers["Content-Length"]) == len(data)
+        assert resp.headers["Content-Disposition"] == f'attachment; filename="{name}.tar"'
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            got = {m.name: tar.extractfile(m).read() for m in tar.getmembers()}
+        want = {f"{name}/{f}": Path(folder, f).read_bytes() for f in os.listdir(folder)}
+        assert got == want and len(got) >= 3
+        for bad in ["..", "../flags", "rec-20260101T000000Z", ""]:
+            with pytest.raises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(f"{base}/download?name={bad}")
+            assert e.value.code == 404
+        os.remove(node.flags / "developer-mode")
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(f"{base}/download?name={name}")
+        assert e.value.code == 404
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.parametrize("sizes", [[], [0], [1], [511, 512, 513], [8_000_000] * 3 + [1234, 77]])
+def test_tar_size_is_exact(tmp_path, sizes):
+    import io
+    folder = tmp_path / "rec-20260101T000000Z"
+    folder.mkdir()
+    for i, n in enumerate(sizes):
+        (folder / f"{i}.iq").write_bytes(b"x" * n)
+    members = R.tar_members(str(folder))
+    out = io.BytesIO()
+    R.write_tar(str(folder), members, out)
+    assert R.tar_size(members) == len(out.getvalue())
+
+
+def test_a_recording_in_progress_cannot_be_downloaded(node):
+    node.write_frames()
+    assert node.rec.arm(0, 1) == []
+    for _ in range(200):
+        if node.rec.snapshot().phase == "recording":
+            break
+        time.sleep(0.01)
+    st = node.rec.snapshot()
+    assert R.recording_folder(node.settings, os.path.basename(st.folder), st.folder) == (None, "That recording is still running.")
+
+
+def test_deleting_the_last_recording_clears_its_announcement(node):
+    node.write_frames()
+    assert node.rec.arm(0, 0.004) == []
+    node.rec.join(5)
+    name = os.path.basename(node.rec.snapshot().folder)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), R.make_handler(node.rec))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        urllib.request.urlopen(urllib.request.Request(base + "/delete", data=f"name={name}".encode(), method="POST"))
+        status = json.loads(urllib.request.urlopen(base + "/status").read())
+        assert status["phase"] == "idle" and status["saved_in"] is None and status["recordings"] == []
+        assert "Saved in" not in urllib.request.urlopen(base + "/").read().decode()
     finally:
         server.shutdown()

@@ -31,12 +31,13 @@ import json
 import os
 import re
 import shutil
+import tarfile
 import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 import blah2_iq
 
@@ -401,19 +402,56 @@ def list_recordings(settings: Settings) -> list[dict]:
     return out
 
 
-def delete_recording(settings: Settings, name: str, busy_folder: str | None) -> str | None:
-    """Delete one recording folder. Returns an error, or None when done."""
+def recording_folder(settings: Settings, name: str, busy_folder: str | None) -> tuple[str | None, str | None]:
+    """A finished recording's folder from its name: (folder, None) or (None, why not)."""
     if not NAME_RE.match(name):
-        return "Not a recording name."
+        return None, "Not a recording name."
     folder = os.path.join(settings.record_dir, name)
     if os.path.realpath(folder) != os.path.join(os.path.realpath(settings.record_dir), name):
-        return "Not inside the recordings folder."
+        return None, "Not inside the recordings folder."
     if busy_folder and os.path.realpath(busy_folder) == os.path.realpath(folder):
-        return "That recording is still running."
+        return None, "That recording is still running."
     if not os.path.isdir(folder):
-        return "No such recording."
+        return None, "No such recording."
+    return folder, None
+
+
+def delete_recording(settings: Settings, name: str, busy_folder: str | None) -> str | None:
+    """Delete one recording folder. Returns an error, or None when done."""
+    folder, err = recording_folder(settings, name, busy_folder)
+    if err:
+        return err
     shutil.rmtree(folder)
     return None
+
+
+# A recording is downloaded as one plain tar file, written straight to the
+# browser: nothing is copied on the node first (the container cannot write
+# anywhere but the recordings folder, and a copy would need the space twice).
+TAR_BLOCK, TAR_RECORD = 512, tarfile.RECORDSIZE
+
+
+def tar_members(folder: str) -> list[tuple[str, int]]:
+    """(file name, size) for each file of a recording, in name order."""
+    return sorted((e.name, e.stat().st_size) for e in os.scandir(folder) if e.is_file())
+
+
+def tar_size(members: list[tuple[str, int]]) -> int:
+    """Exact size of the tar write_tar produces, so the browser can show progress and notice a cut-off."""
+    body = sum(TAR_BLOCK + -(-size // TAR_BLOCK) * TAR_BLOCK for _name, size in members)
+    return -(-(body + 2 * TAR_BLOCK) // TAR_RECORD) * TAR_RECORD
+
+
+def write_tar(folder: str, members: list[tuple[str, int]], out) -> None:
+    """Write the recording to `out` as <name>/<file>. Sizes are fixed up front; a file that changed is an error."""
+    base = os.path.basename(folder)
+    with tarfile.open(fileobj=out, mode="w|", format=tarfile.USTAR_FORMAT) as tar:
+        for name, size in members:
+            path = os.path.join(folder, name)
+            info = tarfile.TarInfo(f"{base}/{name}")
+            info.size, info.mtime, info.mode = size, int(os.stat(path).st_mtime), 0o644
+            with open(path, "rb") as f:
+                tar.addfile(info, f)
 
 
 # -- the page -------------------------------------------------------------------
@@ -423,9 +461,9 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name=
 body{{font:15px system-ui,sans-serif;max-width:760px;margin:24px auto;padding:0 16px;color:#1b2530}}
 h1{{font-size:20px}} .box{{border:1px solid #c7d1da;border-radius:8px;padding:14px 16px;margin:14px 0}}
 .warn{{border-left:4px solid #b5762a}} table{{border-collapse:collapse;width:100%}} td,th{{text-align:left;padding:5px 10px 5px 0;border-bottom:1px solid #e2e8ee}}
-input[type=number]{{width:80px;font:inherit}} button{{font:inherit;padding:5px 12px;border-radius:6px;border:1px solid #1b2530;background:#fff;cursor:pointer}}
+input[type=number]{{width:80px;font:inherit}} button,a.btn{{font:inherit;padding:5px 12px;border-radius:6px;border:1px solid #1b2530;background:#fff;cursor:pointer;color:inherit;text-decoration:none;display:inline-block}}
 .muted{{color:#5c6b7a;font-size:13px}} .big{{font-size:18px;padding:12px 22px;background:#1b2530;color:#fff;border-radius:8px}}
-.big:disabled{{background:#c7d1da;border-color:#c7d1da;cursor:default}} code{{background:#eef2f5;padding:1px 5px;border-radius:4px}} details{{margin-top:12px}}</style></head><body>
+.big:disabled{{background:#c7d1da;border-color:#c7d1da;cursor:default}} code{{background:#eef2f5;padding:1px 5px;border-radius:4px}}</style></head><body>
 <h1>Raw signal recorder <span class="muted">developer tool</span></h1>
 <div class="box"><b>Status:</b> {phase}. {message}{progress}{saved}</div>
 {refusals}
@@ -434,10 +472,10 @@ input[type=number]{{width:80px;font:inherit}} button{{font:inherit;padding:5px 1
 <p><b>{can_record}</b></p>
 <p class="muted">{free:.1f} GB free on the data partition, about {rate} GB per minute. It always leaves {stop_floor:g} GB free and needs {start_floor:g} GB free to start. It stops by itself. Nothing is overwritten. It will not start, and it stops, if an update begins.</p>
 <form method="post" action="cancel"><button {cancel_disabled}>Stop / cancel</button></form>
-<details><summary>Start later, or choose the length</summary><form method="post" action="start" style="margin-top:8px">
-Start in <input type="number" name="delay" value="3" min="0" max="{max_delay:g}" step="0.5"> minutes,
+<form method="post" action="start" style="margin-top:16px;padding-top:12px;border-top:1px solid #e2e8ee"><b>Or start later:</b>
+start in <input type="number" name="delay" value="3" min="0" max="{max_delay:g}" step="0.5"> minutes,
 record for <input type="number" name="minutes" value="{default_minutes:g}" min="0.5" max="{max_minutes:g}" step="0.5"> minutes
-<button {start_disabled}>Arm one recording</button></form></details></div>
+<button {start_disabled}>Arm one recording</button></form></div>
 <div class="box"><b>Recordings</b>{recordings}</div>
 </body></html>"""
 
@@ -483,6 +521,7 @@ def render(rec: Recorder) -> str:
         state = "complete" if r["complete"] else "incomplete"
         rows += (f"<tr><td><code>{html.escape(os.path.join(s.host_record_dir, r['name']))}</code></td><td>{r['bytes'] / GB:.2f} GB</td><td>{r['frames'] or 0} CPIs</td>"
                  f"<td>{state}: {html.escape(str(r['stop_reason'] or 'no end recorded'))}</td>"
+                 f'<td><a class="btn" href="download?name={html.escape(r["name"])}">Download</a></td>'
                  f'<td><form method="post" action="delete"><input type="hidden" name="name" value="{html.escape(r["name"])}">'
                  "<button>Delete</button></form></td></tr>")
     recordings = f"<table>{rows}</table>" if rows else ' <span class="muted">none</span>'
@@ -527,8 +566,29 @@ def make_handler(rec: Recorder):
                 self._send(200, json.dumps({**st.__dict__, "saved_in": host_path(rec.s, st.folder),
                                             "max_minutes_now": max_minutes_now(rec.s, rec._free),
                                             "recordings": list_recordings(rec.s)}), "application/json")
+            elif urlsplit(self.path).path == "/download":
+                self._download(parse_qs(urlsplit(self.path).query).get("name", [""])[0])
             else:
                 self._send(404, "Not found", "text/plain")
+
+        def _download(self, name: str) -> None:
+            st = rec.snapshot()
+            folder, err = recording_folder(rec.s, name, st.folder if st.phase == "recording" else None)
+            if err:
+                self._send(409 if "still running" in err else 404, err, "text/plain")
+                return
+            members = tar_members(folder)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-tar")
+            self.send_header("Content-Disposition", f'attachment; filename="{name}.tar"')
+            self.send_header("Content-Length", str(tar_size(members)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.close_connection = True
+            try:
+                write_tar(folder, members, self.wfile)
+            except OSError:
+                pass  # the browser went away, or the recording was deleted mid-download
 
         def do_POST(self) -> None:  # noqa: N802
             if not self._gate():
@@ -554,10 +614,13 @@ def make_handler(rec: Recorder):
             elif self.path == "/cancel":
                 rec.cancel()
             elif self.path == "/delete":
-                err = delete_recording(rec.s, form.get("name", ""), rec.snapshot().folder
-                                       if rec.snapshot().phase == "recording" else None)
+                st = rec.snapshot()
+                err = delete_recording(rec.s, form.get("name", ""), st.folder if st.phase == "recording" else None)
                 if err:
                     rec._set(refusals=[err])
+                elif st.phase == "done" and st.folder and os.path.basename(st.folder) == form.get("name"):
+                    # do not keep announcing a recording that is no longer there
+                    rec._set(phase="idle", message="Last recording deleted.", folder=None)
             else:
                 self._send(404, "Not found", "text/plain")
                 return
