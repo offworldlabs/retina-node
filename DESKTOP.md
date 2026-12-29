@@ -2,7 +2,7 @@
 
 Run a retina node on a desktop computer (macOS, Windows or a Linux desktop) with Docker.
 
-The stack is the one a Pi runs: `docker-compose.yml` and the same images. A second file, `docker-compose.desktop.yml`, is laid over it as a compose override. It adds the pieces a Pi gets from its operating system (the SDRplay API service, the node identity, the web GUI) and drops the host SDRplay library mount. The RETINA Node desktop app normally does everything below. This page describes what the app sets up and how to run the stack by hand on Linux.
+The stack is the one a Pi runs: `docker-compose.yml` and the same images. A second file, `docker-compose.desktop.yml`, is laid over it as a compose override. It adds the pieces a Pi gets from its operating system (the SDRplay API service and the web GUI) and drops the host SDRplay library mount. A desktop node gets its id when you [link it](#link-the-node). The RETINA Node desktop app normally does everything below. This page describes what the app sets up and how to run the stack by hand on Linux.
 
 For a Pi or any Linux board with the SDRplay library installed on the host, see [README.md](README.md) and [STANDALONE.md](STANDALONE.md).
 
@@ -17,9 +17,8 @@ Everything lives under one directory, `<root>`. The default is `~/.retina-node`.
     config/                  user.yml and the merged config.yml
     blah2/save, blah2/test   blah2 captures
     retina-tracker/output    tracker output
-  mender/                    node_id, device_type
   retina-gui/                GUI state
-  retina-telemetry/          telemetry token and status
+  retina-telemetry/          node id, its token and the status
   mender-docker-compose/
     current/manifests/
       docker-compose.yaml            release file, same as the Pi
@@ -43,7 +42,7 @@ It is not copied into `manifests/.env`. config-merger rewrites that file on ever
 
 `DEVICE_TYPE` must match `desktop-(macos|linux|windows)-(arm64|amd64)`.
 
-A desktop node does not run Mender. The `mender` directory has that name because the stack reads `node_id` and `device_type` from the same place on a Pi. The `node-identity` service creates both files on the first run and never changes an existing `node_id`.
+`RETINA_MACHINE_ID` says which computer this is. The app writes it again at every start, and `RETINA_DESKTOP_VERSION` with it.
 
 ## Run it by hand on Linux
 
@@ -57,7 +56,7 @@ ROOT="$HOME/.retina-node"
 BASE="https://github.com/offworldlabs/retina-node/releases/download/$VERSION"
 MANIFESTS="$ROOT/mender-docker-compose/current/manifests"
 
-mkdir -p "$MANIFESTS" "$ROOT/retina-node/config" "$ROOT/mender" "$ROOT/retina-gui" "$ROOT/retina-telemetry"
+mkdir -p "$MANIFESTS" "$ROOT/retina-node/config" "$ROOT/retina-gui" "$ROOT/retina-telemetry"
 curl -fL -o "$MANIFESTS/docker-compose.yaml" "$BASE/retina-node-$VERSION-docker-compose.yaml"
 curl -fL -o "$MANIFESTS/docker-compose.override.yaml" "$BASE/retina-node-$VERSION-docker-compose.desktop.yaml"
 curl -fL -o "$ROOT/desktop.env" "$BASE/retina-node-$VERSION-desktop.env.example"
@@ -67,13 +66,18 @@ sed -i.bak -e "s|/Users/you/.retina-node|$ROOT|g" -e "s|^DEVICE_TYPE=.*|DEVICE_T
 rm "$ROOT/desktop.env.bak"
 chmod 600 "$ROOT/desktop.env"
 
+# Say which computer this is. Run this again after the folder moves to another computer.
+test -s /etc/machine-id &&
+  MACHINE_ID=$(printf 'retina-desktop-machine:v1:%s' "$(tr -d '\n' < /etc/machine-id)" | sha256sum | cut -d' ' -f1) &&
+  sed -i "s|^RETINA_MACHINE_ID=.*|RETINA_MACHINE_ID=$MACHINE_ID|" "$ROOT/desktop.env"
+
 set -a; . "$ROOT/desktop.env"; set +a
 cd "$MENDER_COMPOSE_DIR/current/manifests"
 docker compose -p retina-node pull
 docker compose -p retina-node up -d
 ```
 
-Then open `http://localhost:8079` for the setup wizard.
+Then open `http://localhost:8079` for the setup wizard. If `/etc/machine-id` is missing or empty, `RETINA_MACHINE_ID` stays empty: the node runs but cannot be linked.
 
 Compose runs in the manifests directory with `-p retina-node` and no `-f`, so it picks up `docker-compose.yaml` and `docker-compose.override.yaml` by name. Run the `set -a` and `cd` lines again in any new shell before the commands below.
 
@@ -84,6 +88,20 @@ docker compose -p retina-node down
 ```
 
 Linux Docker Engine runs host networking natively. The user needs access to `/var/run/docker.sock`, which retina-gui mounts.
+
+## Link the node
+
+A new node has no id and sends nothing. In the setup at `http://localhost:8079` you get a code. Sign in at [retina.fm/link](https://retina.fm/link) and type the code there. When the setup is finished, the server gives the node its id. A new node is on probation until an administrator approves it.
+
+The server gets the machine id, a hash, so it can tell that two computers are two nodes:
+
+- If you copy the data folder to another computer, run the "Say which computer this is" step of [Run it by hand on Linux](#run-it-by-hand-on-linux) there before you start the node. The copy then sends nothing and asks to be linked, and the first computer carries on. The RETINA Node app does this step itself at every start.
+- If the step isn't run, or you clone a whole virtual machine with its machine id, both run as one node. The server notices within a few minutes and stops both, and each asks to be linked again.
+- A cloned virtual machine needs a new `/etc/machine-id` before that step, and `docker compose -p retina-node up -d` after it. On systemd systems, this gives it a new one: `sudo rm -f /etc/machine-id /var/lib/dbus/machine-id && sudo systemd-machine-id-setup`.
+- If you reinstall and keep the folder, there is nothing to do.
+- If you wipe the folder, link again with the same account. The website offers you the same node.
+
+After a node is unlinked, the setup shows "Link again".
 
 ## Ports
 
@@ -186,6 +204,8 @@ On Linux with Docker Engine, `sdrplay-api` and blah2 get the same USB, `/dev/shm
 
 A node updates to a newer release with the same three assets from that release tag. The app fetches them and applies them. By hand, download the two compose files again into the manifests directory, compare the new `desktop.env.example` with your `desktop.env` for added keys, then run `pull` and `up -d` as above.
 
+A node set up by hand before linking needs two more steps. Add `RETINA_MACHINE_ID=` and `RETINA_DESKTOP_VERSION=` to `desktop.env` and fill the first as in [Run it by hand on Linux](#run-it-by-hand-on-linux). Then load `desktop.env` again and run `up -d --remove-orphans` once, which removes the old `node-identity` container. The old `mender` folder is not used any more.
+
 ## Release checklist
 
 Before tagging a retina-node release that carries the desktop assets:
@@ -194,6 +214,7 @@ Before tagging a retina-node release that carries the desktop assets:
 - Run the retina-gui image build (workflow dispatch) before the first retina-node tag that carries desktop assets, so the `RETINA_GUI_V` image exists.
 - Point `BLAH2_V` and `SPECTRUM_V` at the first tags that carry the SDRplay files in blah2 and the listen-address settings (`BLAH2_API_HOST`, `RETINA_SPECTRUM_HOST`). Older tags ignore those settings and listen on every interface.
 - The `BLAH2_V` tag must also know `BLAH2_CAPTURE_LISTEN`. With an older one on Docker Desktop for Windows, blah2 and the radio bridge both try to connect and the radio stays silent.
+- The `TELEMETRY_V` and `RETINA_GUI_V` tags must also know linking. With older ones a desktop node cannot get an id.
 - The desktop assets appear only once every image lists linux/amd64 and linux/arm64. `scripts/check_desktop_images.sh` checks this. To run it before tagging:
 
 ```bash

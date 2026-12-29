@@ -9,6 +9,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -54,6 +55,7 @@ class TestConfigMerge(unittest.TestCase):
             'python3', script_path,
             self.defaults_dir, user_yml, output_yml
         ], capture_output=True, text=True)
+        self.stdout = result.stdout
 
         if result.returncode != 0:
             print(f"STDOUT: {result.stdout}")
@@ -70,6 +72,24 @@ class TestConfigMerge(unittest.TestCase):
         self.run_merge()
         self.assertNotEqual(os.stat(output).st_ino, before)
         self.assertEqual(self.read_yaml(output)['network']['ip'], '0.0.0.0')
+
+    def test_node_id_comes_from_node_id_file_when_it_is_set(self):
+        self.write_yaml(os.path.join(self.defaults_dir, 'default.yml'), {'network': {'node_id': 'ret000000000'}})
+        user_yml = os.path.join(self.config_dir, 'user.yml')
+        id_file = os.path.join(self.test_dir, 'node_id')
+
+        with mock.patch.dict(os.environ, {'NODE_ID_FILE': ''}):
+            self.run_merge()
+        self.assertIn('Mender node_id file not found: /data/mender/node_id', self.stdout)
+
+        with mock.patch.dict(os.environ, {'NODE_ID_FILE': id_file}):
+            self.run_merge()
+            self.assertEqual(self.read_yaml(user_yml)['network']['node_id'], 'ret000000000')
+            self.assertNotIn('Mender', self.stdout)
+            with open(id_file, 'w') as f:
+                f.write('dsk1a2b3c4d\n')
+            self.run_merge()
+        self.assertEqual(self.read_yaml(user_yml)['network']['node_id'], 'dsk1a2b3c4d')
 
     def test_defaults_only(self):
         """Test merge with only default.yml"""

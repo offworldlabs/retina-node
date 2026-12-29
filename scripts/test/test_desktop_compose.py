@@ -55,19 +55,38 @@ class TestDesktopCompose(unittest.TestCase):
             self.assertEqual(services[name]['volumes'], [v for v in pi[name]['volumes'] if v['target'] != SDRPLAY_LIB], name)
         self.assertIn('sdrplay-api', services['blah2']['depends_on'])
         self.assertEqual(services['sdrplay-api']['image'], services['blah2']['image'])
-        self.assertEqual(services['node-identity']['image'], services['config-merger']['image'])
         gui = services['retina-gui']
         self.assertEqual(gui['environment']['RETINA_PLATFORM'], 'desktop')
         self.assertIn(('bind', '/Users/you/.retina-node', '/Users/you/.retina-node'),
                       [(v['type'], v['source'], v['target']) for v in gui['volumes']])
 
-    def test_desktop_override_mounts_nothing_from_owl_os_mender(self):
-        pi = self.render('docker-compose.yml')['retina-telemetry']['volumes']
-        services = self.render('docker-compose.yml', 'docker-compose.desktop.yml')
+    def test_desktop_override_takes_the_node_identity_from_the_telemetry_directory(self):
+        files = ('docker-compose.yml', 'docker-compose.desktop.yml')
+        pi = self.render('docker-compose.yml')
+        services = self.render(*files, RETINA_MACHINE_ID='ab' * 32, RETINA_DESKTOP_VERSION='0.2.0')
+        unset = self.render(*files)['retina-telemetry']['environment']
 
+        # Compose refuses a depends_on that names a service the files do not have.
+        self.assertEqual(set(services) - set(pi), {'sdrplay-api', 'retina-gui'})
         for name, service in services.items():
-            self.assertNotIn('/etc/mender', [v['source'] for v in service.get('volumes', [])], name)
-        self.assertEqual(services['retina-telemetry']['volumes'], [v for v in pi if v['source'] != '/etc/mender'])
+            for volume in service.get('volumes', []):
+                self.assertNotEqual(volume['target'], '/data/mender', name)
+                self.assertFalse(volume['source'].endswith('/mender'), name)
+        telemetry, merger = services['retina-telemetry'], services['config-merger']
+        self.assertNotIn('depends_on', telemetry)
+        self.assertEqual(telemetry['volumes'],
+                         [v for v in pi['retina-telemetry']['volumes'] if not v['target'].endswith('/mender')])
+        self.assertLessEqual({'RETINA_PLATFORM': 'desktop', 'RETINA_MACHINE_ID': 'ab' * 32,
+                              'DEVICE_TYPE': 'desktop-macos-arm64', 'RETINA_DESKTOP_VERSION': '0.2.0',
+                              'RETINA_API_URL': 'https://api.retina.fm/v1',
+                              'DISK_PATH': '/data/retina-telemetry'}.items(), telemetry['environment'].items())
+        self.assertEqual((unset['RETINA_MACHINE_ID'], unset['RETINA_DESKTOP_VERSION']), ('', ''))
+        self.assertEqual(merger['environment']['NODE_ID_FILE'], '/data/retina-telemetry/node_id')
+        self.assertEqual(services['retina-gui']['environment']['NODE_ID_FILE'],
+                         '/Users/you/.retina-node/retina-telemetry/node_id')
+        self.assertEqual(merger['volumes'][:2], pi['config-merger']['volumes'][:2])
+        self.assertIn(('/data/retina-telemetry', True),
+                      [(v['target'], v.get('read_only')) for v in merger['volumes']])
 
     def test_desktop_override_listens_on_loopback_only(self):
         services = self.render('docker-compose.yml', 'docker-compose.desktop.yml')
