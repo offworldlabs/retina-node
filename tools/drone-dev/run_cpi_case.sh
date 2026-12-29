@@ -3,6 +3,7 @@
 #
 #   run_cpi_case.sh <recording> <case> <cpi> [stride] [-- extra "cpi_cases.py config" options]
 #   run_cpi_case.sh rec-20261216T150000Z B 0.25
+#   run_cpi_case.sh rec-reta1b2c3d4-20261229T150000Z B 0.25      (named for its node)
 #   run_cpi_case.sh rec-20261216T150000Z E 0.5 0.25
 #   run_cpi_case.sh rec-20261216T150000Z B200 0.25 0.25 -- --doppler 200 --delay-max 30
 #
@@ -38,7 +39,9 @@ stride=$cpi
 if [ $# -gt 0 ] && [ "$1" != "--" ]; then stride=$1; shift; fi
 [ "${1:-}" = "--" ] && shift
 
-case "$rec" in rec-[0-9]*T[0-9]*Z) ;; *) echo "not a recording name: $rec" >&2; exit 2 ;; esac
+# rec-<UTC time>, or rec-<node id>-<UTC time> for recordings made since the node id was added
+case "$rec" in *[!A-Za-z0-9-]*|"") echo "not a recording name: $rec" >&2; exit 2 ;; esac
+case "$rec" in rec-[0-9]*T[0-9]*Z|rec-[A-Za-z0-9]*-[0-9]*T[0-9]*Z) ;; *) echo "not a recording name: $rec" >&2; exit 2 ;; esac
 case "$name" in *[!A-Za-z0-9_-]*|"") echo "case name: letters, digits, - and _ only" >&2; exit 2 ;; esac
 dir="$REC_ROOT/$rec"
 [ -f "$dir/recording.json" ] || { echo "no recording at $dir" >&2; exit 1; }

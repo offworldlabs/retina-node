@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -404,5 +405,75 @@ def test_deleting_the_last_recording_clears_its_announcement(node):
         status = json.loads(urllib.request.urlopen(base + "/status").read())
         assert status["phase"] == "idle" and status["saved_in"] is None and status["recordings"] == []
         assert "Saved in" not in urllib.request.urlopen(base + "/").read().decode()
+    finally:
+        server.shutdown()
+
+
+# -- the node id in a recording's name ------------------------------------------------
+
+def test_a_recording_is_named_for_its_node(node):
+    """Two nodes started in the same second used to make the same name."""
+    node.write_frames()
+    assert node.rec.arm(0, 0.005, "reta1b2c3d4") == []
+    node.rec.join(5)
+    st = node.rec.snapshot()
+    name = os.path.basename(st.folder)
+    assert re.fullmatch(r"rec-reta1b2c3d4-\d{8}T\d{6}Z", name) and R.NAME_RE.match(name)
+    assert manifest(st.folder)["node_id"] == "reta1b2c3d4"
+    assert [r["name"] for r in R.list_recordings(node.rec.s)] == [name]
+    assert R.recording_folder(node.rec.s, name, None)[0] == st.folder
+    assert R.recording_name("reta1b2c3d4", 0) != R.recording_name("ret9z8y7x6w", 0)
+
+
+def test_the_node_id_is_remembered_for_a_start_without_one(node):
+    """This service's own page cannot know the id, so it reuses the last one given."""
+    node.write_frames()
+    assert node.rec.arm(0, 0.005, "reta1b2c3d4") == []
+    node.rec.join(5)
+    assert R.remembered_node(node.rec.s) == "reta1b2c3d4"
+    time.sleep(1.1)  # names are to the second
+    assert node.rec.arm(0, 0.005) == []
+    node.rec.join(5)
+    assert os.path.basename(node.rec.snapshot().folder).startswith("rec-reta1b2c3d4-")
+    # the file that remembers it is not listed as a recording
+    assert all(r["name"].startswith("rec-") for r in R.list_recordings(node.rec.s))
+
+
+@pytest.mark.parametrize("bad", ["", "../x", "a/b", "a b", "x" * 33, "né", "a-b", "a.b"])
+def test_a_node_id_that_is_not_a_plain_id_is_ignored(node, bad):
+    """It becomes part of a folder name, so nothing but letters and digits gets in."""
+    node.write_frames()
+    assert node.rec.arm(0, 0.005, bad) == []
+    node.rec.join(5)
+    name = os.path.basename(node.rec.snapshot().folder)
+    assert re.fullmatch(r"rec-\d{8}T\d{6}Z", name)
+    assert R.remembered_node(node.rec.s) == ""
+    assert manifest(node.rec.snapshot().folder)["node_id"] is None
+
+
+def test_recordings_made_before_the_node_id_still_work(node, tmp_path):
+    old = Path(node.rec.s.record_dir, "rec-20260101T000000Z")
+    old.mkdir(parents=True)
+    (old / "recording.json").write_text('{"complete": true}')
+    assert [r["name"] for r in R.list_recordings(node.rec.s)] == ["rec-20260101T000000Z"]
+    assert R.recording_folder(node.rec.s, "rec-20260101T000000Z", None)[0] == str(old)
+    assert R.delete_recording(node.rec.s, "rec-20260101T000000Z", None) is None and not old.exists()
+    for bad in ["rec--20260101T000000Z", "rec-a/b-20260101T000000Z", "rec-..-20260101T000000Z", "rec-" + "x" * 33 + "-20260101T000000Z"]:
+        assert not R.NAME_RE.match(bad)
+
+
+def test_the_start_post_carries_the_node_id(node):
+    node.write_frames()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), R.make_handler(node.rec))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        urllib.request.urlopen(urllib.request.Request(base + "/start", data=b"delay=0&minutes=0.005&node=reta1b2c3d4", method="POST"))
+        node.rec.join(5)
+        status = json.loads(urllib.request.urlopen(base + "/status").read())
+        assert status["node"] == "reta1b2c3d4" and status["recordings"][0]["name"].startswith("rec-reta1b2c3d4-")
+        name = status["recordings"][0]["name"]
+        resp = urllib.request.urlopen(base + "/download?name=" + name)
+        assert resp.headers["Content-Disposition"] == f'attachment; filename="{name}.tar"'
     finally:
         server.shutdown()

@@ -77,9 +77,21 @@ length" arms a delayed recording; for a flight away from the house, set the
 delay to cover the drive. `GET /status` returns
 the same information as JSON.
 
-A recording is a folder `rec-<UTC time>` holding one `<timestamp ms>.iq` per CPI
+A recording is a folder `rec-<node id>-<UTC time>` holding one `<timestamp ms>.iq` per CPI
 (8 MB each at 2 MS/s and 0.5 s, about 0.9 GB a minute), the blah2 config in
-force, and `recording.json` (counts, lost CPIs, gain and retune log, stop reason).
+force, and `recording.json` (counts, lost CPIs, gain and retune log, stop reason,
+and the node id).
+
+The node id is in the name so that two nodes started in the same second do not
+make the same name. The recorder's container cannot see the node's identity
+file, and its mounts are deliberately not widened to let it. The id arrives
+instead with the start request from the node's web interface (`node=` in the
+post), is checked to be letters and digits only, and is kept in
+`.node-id` in the recordings folder, the one place the recorder can write. A
+start from the recorder's own page uses the id it was last given. A recorder
+that has never been told an id, and every recording made before this change,
+uses the older `rec-<UTC time>`; both forms are listed, downloaded, deleted and
+replayed.
 
 ## Replaying at other CPI lengths
 

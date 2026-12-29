@@ -43,7 +43,10 @@ import blah2_iq
 
 GB = 1024**3
 UPDATE_STATUS_STALE = timedelta(hours=2)  # same rule as retina-gui's DeviceState
-NAME_RE = re.compile(r"^rec-\d{8}T\d{6}Z$")
+# A recording made before the node id was added has no middle part.
+NAME_RE = re.compile(r"^rec-(?:[A-Za-z0-9]{1,32}-)?\d{8}T\d{6}Z$")
+NODE_RE = re.compile(r"^[A-Za-z0-9]{1,32}$")
+NODE_FILE = ".node-id"
 
 
 def _env_float(name: str, default: float) -> float:
@@ -174,6 +177,42 @@ def max_minutes_now(settings: Settings, free=free_bytes) -> float:
     return max(0.0, int(minutes * 2) / 2)
 
 
+def remembered_node(settings: Settings) -> str:
+    """The node id this recorder was last told, or "" if it has never been told.
+
+    The container cannot see the node's identity file, so the id arrives with a
+    start request from the node's web interface and is kept in the recordings
+    folder, the one place this service can write. A start from this service's
+    own page then uses the same id."""
+    try:
+        with open(os.path.join(settings.record_dir, NODE_FILE)) as f:
+            node = f.read().strip()
+    except OSError:
+        return ""
+    return node if NODE_RE.match(node) else ""
+
+
+def remember_node(settings: Settings, node: str) -> None:
+    """Best effort: a recording is not refused because this could not be kept."""
+    if not NODE_RE.match(node) or node == remembered_node(settings):
+        return
+    try:
+        os.makedirs(settings.record_dir, exist_ok=True)
+        tmp = os.path.join(settings.record_dir, NODE_FILE + ".tmp")
+        with open(tmp, "w") as f:
+            f.write(node + "\n")
+        os.replace(tmp, os.path.join(settings.record_dir, NODE_FILE))
+    except OSError:
+        pass
+
+
+def recording_name(node: str, when: float) -> str:
+    """rec-<node id>-<UTC time>, so two nodes started in the same second differ.
+    Without a node id it is the older rec-<UTC time>."""
+    stamp = datetime.fromtimestamp(when, timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"rec-{node}-{stamp}" if NODE_RE.match(node or "") else f"rec-{stamp}"
+
+
 def host_path(settings: Settings, folder: str | None) -> str | None:
     """A recording folder as its path on the node, not inside the container."""
     return os.path.join(settings.host_record_dir, os.path.basename(folder)) if folder else None
@@ -192,6 +231,7 @@ class Status:
     frames_lost: int = 0
     bytes_saved: int = 0
     stop_reason: str | None = None
+    node: str = ""  # node id that goes in the recording's name
     refusals: list[str] = field(default_factory=list)
 
 
@@ -213,8 +253,11 @@ class Recorder:
             for k, v in kw.items():
                 setattr(self.status, k, v)
 
-    def arm(self, delay_minutes: float, minutes: float) -> list[str]:
-        """Schedule one recording. Returns the reasons it was refused, if any."""
+    def arm(self, delay_minutes: float, minutes: float, node: str = "") -> list[str]:
+        """Schedule one recording. Returns the reasons it was refused, if any.
+
+        node is the node id to put in the recording's name. One that is not a
+        plain id is ignored, and the last one given is used when none is."""
         with self._lock:
             if self.status.phase in ("armed", "recording"):
                 return ["A recording is already armed or running."]
@@ -224,11 +267,15 @@ class Recorder:
         if reasons:
             self._set(refusals=reasons)
             return reasons
+        if NODE_RE.match(node or ""):
+            remember_node(self.s, node)
+        else:
+            node = remembered_node(self.s)
         self._cancel.clear()
         now = self._clock()
         with self._lock:
             self.status = Status(phase="armed", message="Waiting to start.", starts_at=now + delay_minutes * 60,
-                                 minutes=minutes)
+                                 minutes=minutes, node=node)
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
         return []
@@ -259,7 +306,7 @@ class Recorder:
         if cache is None:
             self._set(phase="done", stop_reason="cache missing", message="Did not start: the IQ cache went away.")
             return
-        name = datetime.fromtimestamp(self._clock(), timezone.utc).strftime("rec-%Y%m%dT%H%M%SZ")
+        name = recording_name(st.node, self._clock())
         folder = os.path.join(self.s.record_dir, name)
         try:
             os.makedirs(folder, exist_ok=False)
@@ -348,6 +395,7 @@ class Recorder:
             "stop_reason": reason,
             "started_utc": datetime.fromtimestamp(st.started_at, timezone.utc).isoformat() if st.started_at else None,
             "ended_utc": datetime.fromtimestamp(self._clock(), timezone.utc).isoformat() if final else None,
+            "node_id": st.node or None,
             "requested_minutes": st.minutes,
             "frames_saved": st.frames_saved,
             "frames_lost": st.frames_lost,
@@ -608,7 +656,7 @@ def make_handler(rec: Recorder):
                     minutes = max_minutes_now(rec.s, rec._free) if asked == "max" else float(asked)
                 except ValueError:
                     delay, minutes = -1.0, -1.0
-                reasons = rec.arm(delay, minutes)
+                reasons = rec.arm(delay, minutes, form.get("node", ""))
                 if reasons:
                     rec._set(refusals=reasons)
             elif self.path == "/cancel":
