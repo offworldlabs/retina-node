@@ -11,14 +11,12 @@
 # loaded as process environment for every compose call:
 #   set -a; . <root>/desktop.env; set +a
 # Not through manifests/.env: config-merger rewrites that file wholesale on
-# every run. The paths and identity below are required, so a call without
+# every run. The paths and device type below are required, so a call without
 # desktop.env loaded fails before it touches anything.
 #
 # Releases: the image tags here follow the rules in docker-compose.yml.
 # - RETINA_GUI_V is the retina-gui release this node ships with. Bump it with
 #   the seven in docker-compose.yml.
-# - CONFIG_MERGER_V keeps the same default as in docker-compose.yml, because
-#   node-identity runs the config-merger image.
 # - BLAH2_V keeps the same default as in docker-compose.yml, because
 #   sdrplay-api runs the blah2 image.
 #
@@ -62,19 +60,6 @@ services:
         /opt/blah2/wait-for-rspduo.sh && exec /usr/local/bin/sdrplay_apiService
     container_name: sdrplay-api
 
-  # Creates node_id and device_type under MENDER_DATA_DIR if they are missing,
-  # then exits. config-merger and retina-telemetry read them, from the path
-  # owl-os keeps them at on a Pi. A desktop node runs no Mender.
-  node-identity:
-    restart: "no"  # Run once and exit
-    image: ghcr.io/offworldlabs/retina-config-merger:${CONFIG_MERGER_V:-v0.4.9.0}
-    environment:
-      - DEVICE_TYPE=${DEVICE_TYPE:?load desktop.env into the environment}
-    volumes:
-      - ${MENDER_DATA_DIR:?load desktop.env into the environment}:/data/mender
-    command: retina-node-identity
-    container_name: node-identity
-
   retina-gui:
     restart: always
     image: ghcr.io/offworldlabs/retina-gui:${RETINA_GUI_V:-v0.16.0}
@@ -95,7 +80,7 @@ services:
       - USER_CONFIG_PATH=${CONFIG_DIR:?load desktop.env into the environment}/user.yml
       - MERGED_CONFIG_PATH=${CONFIG_DIR:?load desktop.env into the environment}/config.yml
       - RETINA_NODE_PATH=${MENDER_COMPOSE_DIR:?load desktop.env into the environment}/current/manifests
-      - NODE_ID_FILE=${MENDER_DATA_DIR:?load desktop.env into the environment}/node_id
+      - NODE_ID_FILE=${TELEMETRY_DATA_DIR:?load desktop.env into the environment}/node_id
       - RETINA_TRACKER_EVENTS_PATH=${DATA_DIR:?load desktop.env into the environment}/retina-tracker/output/events.jsonl
       - TELEMETRY_STATUS_PATH=${TELEMETRY_DATA_DIR:?load desktop.env into the environment}/status.json
       # The GUI overlays this file on its own environment for its compose
@@ -108,10 +93,16 @@ services:
       - SESSION_COOKIE_SECURE=
     container_name: retina-gui
 
+  # A desktop node has no id until it is linked, and retina-telemetry writes it
+  # then. Its directory is mounted, not the file: Docker would make a directory
+  # of a file that is not there yet.
   config-merger:
-    depends_on:
-      node-identity:
-        condition: service_completed_successfully
+    volumes: !override
+      - ${CONFIG_DIR:-/data/retina-node/config}:/data/retina-node/config
+      - ${MENDER_COMPOSE_DIR:-/data/mender-docker-compose}:/data/mender-docker-compose
+      - ${TELEMETRY_DATA_DIR:?load desktop.env into the environment}:/data/retina-telemetry:ro
+    environment:
+      - NODE_ID_FILE=/data/retina-telemetry/node_id
 
   blah2:
     depends_on:
@@ -173,19 +164,18 @@ services:
       - RETINA_SPECTRUM_HOST=127.0.0.1
 
   retina-telemetry:
-    # Only on node-identity: this service refuses to start without the node_id
-    # it writes. The reason for no other depends_on (see docker-compose.yml)
-    # still holds.
-    depends_on:
-      node-identity:
-        condition: service_completed_successfully
-    # The Pi list without anything from /etc/mender: only owl-os has that
-    # directory. Docker Desktop on macOS refuses to mount it, and Docker on
-    # Linux would create it.
+    # The Pi list without the directories only owl-os has. Docker Desktop on
+    # macOS refuses to mount one, and Docker on Linux would create it.
     volumes: !override
-      - ${MENDER_DATA_DIR:-/data/mender}:/data/mender:ro
       - ${CONFIG_DIR:-/data/retina-node/config}:/data/retina-node/config:ro
       - ${GUI_DATA_DIR:-/data/retina-gui}:/data/retina-gui:ro
       - ${TELEMETRY_DATA_DIR:-/data/retina-telemetry}:/data/retina-telemetry
     environment:
+      - RETINA_PLATFORM=desktop
+      # Which computer this is, so a copied data folder is not the same node.
+      - RETINA_MACHINE_ID=${RETINA_MACHINE_ID:-}
+      - DEVICE_TYPE=${DEVICE_TYPE:?load desktop.env into the environment}
+      - RETINA_DESKTOP_VERSION=${RETINA_DESKTOP_VERSION:-}
       - RETINA_API_URL=${RETINA_API_URL:-https://api.retina.fm/v1}
+      # A mounted directory, so disk_free_mb measures the node's storage.
+      - DISK_PATH=/data/retina-telemetry
